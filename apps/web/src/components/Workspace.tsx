@@ -9,15 +9,16 @@ import { MatrixView } from "@/canvas/views/matrix";
 import { SolidView } from "@/canvas/views/solid";
 import { SurfaceView } from "@/canvas/views/surface";
 import { TrussView } from "@/canvas/views/truss";
-import { bus } from "@/store/bus";
-import { actions, useStore, type Tool } from "@/store/store";
+import { bus, canvas, setCanvas, type Viewpoint } from "@/store/bus";
+import { actions, DRAWING, useStore } from "@/store/store";
 import { Chan, Group, loadCore } from "@/wasm/forma";
-import { Hint, Inspector, Timeline, ToolDock, TopBar } from "./Chrome";
+import { Demonstration, Inspector, Status, Timeline, ToolDock, TopBar, ViewControls } from "./Chrome";
 import { AtlasDrawer, ClassroomDrawer } from "./Drawers";
+import { Mark } from "./icons";
+import { Palette } from "./Palette";
+import { toolsFor } from "./toolset";
 
-const SOLID_KEYS: Record<string, Tool> = { s: "sketch", v: "select", p: "pull", o: "orbit" };
-const OTHER_KEYS: Record<string, Tool> = { v: "select", o: "orbit" };
-const TRUSS_KEYS: Record<string, Tool> = { v: "select", j: "node", m: "member", u: "support", l: "load", e: "erase", o: "orbit" };
+const VIEW_KEYS: Record<string, Viewpoint> = { "0": "iso", "1": "top", "2": "front", "3": "right" };
 
 export default function Workspace() {
   const host = useRef<HTMLDivElement>(null);
@@ -27,6 +28,7 @@ export default function Workspace() {
   const atlas = useStore((s) => s.ui.atlas);
   const classroom = useStore((s) => s.ui.classroom);
   const present = useStore((s) => s.ui.present);
+  const palette = useStore((s) => s.ui.palette);
 
   useEffect(() => {
     let stage: Stage | null = null;
@@ -51,6 +53,13 @@ export default function Workspace() {
         if (dead) return;
         stage.start();
         const st = stage;
+        setCanvas({
+          lookFrom: (v) => st.lookFrom(v),
+          zoom: (f) => st.rig.glideZoom(f),
+          orbit: (dx, dy) => st.rig.orbit(dx, dy),
+          release: () => st.rig.release(),
+          snapshot: (clear) => st.snapshot(clear),
+        });
         // Keep the model centred in the area the inspector leaves open.
         const panel = document.querySelector<HTMLElement>("[data-inspector]");
         const measure = () => {
@@ -59,8 +68,9 @@ export default function Workspace() {
           const sheet = window.innerWidth < 768;
           // On a phone the header and the tool strip stack at the top.
           const dock = document.querySelector<HTMLElement>('aside[aria-label="Tools"]');
-          const top = sheet ? (dock?.getBoundingClientRect().bottom ?? 120) : 56;
-          st.setInsets(sheet ? 0 : window.innerWidth - r.left, sheet ? window.innerHeight - r.top : 0, top);
+          const top = sheet ? (dock?.getBoundingClientRect().bottom ?? 120) : 64;
+          // A hidden panel measures zero: the whole width is open.
+          st.setInsets(sheet || r.width === 0 ? 0 : window.innerWidth - r.left, sheet ? window.innerHeight - r.top : 0, top);
         };
         if (panel) {
           insets = new ResizeObserver(measure);
@@ -73,6 +83,10 @@ export default function Workspace() {
         (window as unknown as { __forma: unknown }).__forma = {
           store: useStore,
           actions,
+          atlas: (id: string) => {
+            const e = core.atlas().find((x) => x.id === id);
+            if (e) actions.loadAtlas(e);
+          },
           project: (x: number, y: number, z: number) => {
             const p = st.project(new Vector3(x, y, z));
             const r = st.renderer.domElement.getBoundingClientRect();
@@ -94,6 +108,7 @@ export default function Workspace() {
       bus.removeEventListener("frame", frame);
       insets?.disconnect();
       stopInsets();
+      setCanvas(null);
       stage?.dispose();
     };
   }, []);
@@ -104,6 +119,12 @@ export default function Workspace() {
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      if (mod && k === "k") {
+        e.preventDefault();
+        actions.setUI({ palette: !useStore.getState().ui.palette });
+        return;
+      }
+      if (useStore.getState().ui.palette) return;
       if (mod && k === "z") {
         if (typing) return;
         e.preventDefault();
@@ -121,12 +142,20 @@ export default function Workspace() {
       const s = useStore.getState();
       if (e.key === "Escape") {
         if (s.ui.armed || s.ui.pending) actions.setUI({ armed: null, pending: null });
+        else if (s.ui.tool === "measure" || (DRAWING.has(s.ui.tool) && s.scene.solid.shape)) actions.setTool("select");
         return;
       }
       if (k === "a") return actions.setUI({ atlas: !s.ui.atlas, classroom: false });
       if (k === "f") return bus.dispatchEvent(new Event("frame"));
-      const tool = (s.scene.mode === "truss" ? TRUSS_KEYS : s.scene.mode === "solid" ? SOLID_KEYS : OTHER_KEYS)[k];
-      if (tool) actions.setTool(tool);
+      if (k === "/") {
+        e.preventDefault();
+        return actions.setUI({ palette: true });
+      }
+      if (k === "\\") return actions.setUI({ inspector: !s.ui.inspector });
+      if (k === "5") return actions.setUI({ parallel: !s.ui.parallel });
+      if (VIEW_KEYS[k]) return canvas()?.lookFrom(VIEW_KEYS[k]);
+      const def = toolsFor(s.scene.mode).find((t) => t.key.toLowerCase() === k);
+      if (def) actions.setTool(def.tool);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -136,20 +165,30 @@ export default function Workspace() {
     <main className="fixed inset-0 overflow-hidden bg-paper" data-ready={ready} data-testid="workspace">
       <h1 className="sr-only">Forma: sketch, extrude and bind equations to geometry</h1>
       <div ref={host} className="absolute inset-0" data-testid="canvas-host" />
+      {!ready && !failed && (
+        <div className="absolute inset-0 grid place-items-center text-ink-3" aria-hidden="true">
+          <span className="animate-pulse">
+            <Mark size={56} />
+          </span>
+        </div>
+      )}
+      <Demonstration />
       {!present && <ToolDock />}
       <TopBar />
       <Inspector />
+      <ViewControls />
       <Timeline />
-      <Hint />
+      <Status />
       {ready && atlas && <AtlasDrawer />}
       {ready && classroom && <ClassroomDrawer />}
+      {ready && palette && <Palette />}
       {/* The binding tether is drawn above every panel so it can reach a chip inside one. */}
       <svg className="pointer-events-none fixed inset-0 z-50 h-full w-full" aria-hidden="true">
         <path ref={tether} className="tether" />
       </svg>
       {failed && (
-        <div role="alert" className="panel absolute left-1/2 top-1/2 z-50 w-[min(26rem,90vw)] -translate-x-1/2 -translate-y-1/2 p-5">
-          <h2 className="mb-1 text-[1.1em] font-semibold">The geometry engine did not load</h2>
+        <div role="alert" className="panel panel-solid absolute left-1/2 top-1/2 z-50 w-[min(28rem,90vw)] -translate-x-1/2 -translate-y-1/2 p-6">
+          <h2 className="mb-1.5 text-[1.4em] font-semibold tracking-[-0.015em]">The geometry engine did not load</h2>
           <p className="text-ink-2">Forma needs WebAssembly and WebGL 2. Reload the page; if it still fails, try a current version of Chrome, Edge, Firefox or Safari.</p>
           <p className="num mt-2 text-[0.9em] text-ink-3">{failed}</p>
         </div>
