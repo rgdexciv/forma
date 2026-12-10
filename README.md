@@ -8,21 +8,27 @@ Free to use in the browser, with no accounts, tiers or paywalls. A first visit n
 
 **Solid bench**
 
-- Freehand strokes are recognised as rectangles, circles, triangles, regular polygons, irregular polygons or curves, then straightened and snapped to the grid.
+- Draw by hand, or with exact rectangle, circle and polygon tools that show their size as you drag. Freehand strokes are recognised as rectangles, circles, triangles, regular polygons, irregular polygons or curves, then straightened and snapped to the grid.
 - Pull a shape upward to extrude it. The camera tilts from the flat drafting view into 3D as the solid rises.
 - Dimension callouts sit on the model and can be typed into. A callout also accepts an expression of time, such as `4 + 2*sin(t)`.
 - Equations are parsed as you type. Variables bind to edges, faces and measures of the model, by name or by clicking the model. Units are checked.
 - Forward: change a dimension and every equation updates. Backward: type a value for a result, and the solver finds the free dimension that produces it. If several are free, you choose which gives way. Locks hold a dimension still.
 - A formula's assumptions are checked against the model. Skew a right triangle and the Pythagorean theorem explains why it no longer applies and offers the Law of Cosines.
+- Equations are typeset as you would write them on paper. Any of them can be graphed against one of its variables, with the tangent and the exact symbolic derivative, and dragging along the curve reshapes the model. Dragging sideways across a variable's name changes its value.
+- A measuring tool gives the distance between any two points, with its x, y and z parts. Corners, midpoints and edges are magnetic.
 - Studies: fill with unit cubes and peel layers, unfold into a net, slice with a plane (live area and perimeter), and find the least surface area at fixed volume on a linked graph.
 
-**Surface bench**: plot `z = f(x, y)`, coloured by slope with level contours, and roll a point downhill by gradient descent.
+**Surface bench**: plot `z = f(x, y)` with axes, coloured by slope with level contours, over its own map on the floor. Show the tangent plane and gradient at a point, and roll that point downhill by gradient descent.
 
-**Field bench**: a 3D vector field as arrows and RK4 flow particles, with flux through a sphere or square, divergence and curl.
+**Field bench**: a 3D vector field as a lattice of darts and as comets carried by RK4 steps, with flux through a sphere or square, divergence and curl.
 
-**Matrix bench**: a 3x3 matrix deforms the lattice and a solid, blended in from the identity. Eigenvalues (real and complex) and eigenvector axes.
+**Matrix bench**: a 3x3 matrix deforms the lattice and a solid, blended in from the identity. Eigenvalues (real and complex), eigenvector axes, and the ellipsoid the unit sphere becomes.
 
-**Truss bench**: build a plane or space truss with pinned and roller supports and loads. Members are solved by the direct stiffness method on every edit and coloured by axial force: blue for tension, red for compression.
+**Truss bench**: build a plane or space truss with pinned and roller supports and loads. Members are solved by the direct stiffness method on every edit and coloured by axial force: blue for tension, red for compression. The loaded shape can be drawn with its movement magnified.
+
+**View**: solids are drawn as refracting glass, opaque clay or x-ray, in perspective or parallel projection. A view cube turns with the model: click a face to look from that side, drag it to orbit. `Ctrl K` opens a command list with every tool, view, export and formula.
+
+**Export**: an image (with or without background), an STL in millimetres for 3D printing, the unfolded net as an SVG at true size to print, cut and fold, or a link that opens as an independent copy.
 
 **Math Atlas**: 40 formulas across arithmetic, geometry, trigonometry, calculus, linear algebra, differential equations, probability and statistics, and engineering mechanics. Each lists its variables, units, assumptions and worked steps, and loads an interactive model.
 
@@ -42,15 +48,18 @@ crates/forma-core        Rust. Geometry, equations and solvers, compiled to WebA
   history.rs             undo and redo
 apps/web                 TypeScript. Next.js, Three.js, GSAP, Tailwind.
   src/wasm               the compiled package and a typed wrapper
-  src/shaders            GLSL: drafting grid, glass solid, constant-width lines (plain, ink
-                         reveal, stress heatmap), surface heatmap, flow particles
-  src/canvas             stage, camera rig, HTML overlay, one view per bench
+  src/shaders            GLSL: studio lighting, drafting grid, refracting glass, ground shadow,
+                         constant-width lines (plain, ink reveal, stress), surface map, flow
+  src/canvas             stage, camera rig, shadow, HTML overlay, one view per bench
   src/store              scene graph, actions, IndexedDB, share links, classroom rooms
-  src/components         tool dock, inspector panels, Atlas, Classroom
+  src/components         tool palette and glyphs, inspector panels, typesetting, plots,
+                         command list, Atlas, Classroom
 supabase/migrations      optional table for stored classroom scenes
 ```
 
 The engine owns its vertex, index and scalar buffers. The browser reads them as typed-array views directly on WebAssembly memory, so a drag rewrites a buffer in place and the GPU upload is the only copy. Small structured answers (measures, solver results) cross as JSON.
+
+The glass is drawn in two passes. The table (backdrop, grid, shadow and far edges) goes to a texture first; each point on the front of the solid then follows its refracted ray through the block and reads that texture where the ray comes out, with red, green and blue bent by slightly different amounts.
 
 ## Run it
 
@@ -75,7 +84,7 @@ On Windows the Rust steps run inside WSL; `scripts/wsl-cargo.sh` and `scripts/ws
 
 ```bash
 cargo test -p forma-core           # geometry, parser, solver, eigen, fields, truss, atlas
-cd apps/web && npm run test:e2e    # 17 browser tests against the running app
+cd apps/web && npm run test:e2e    # 23 browser tests against the running app
 ```
 
 The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change). They include the two acceptance scenarios:
@@ -101,7 +110,13 @@ Known limit: students are anonymous, so a poll counts one vote per connection, a
 
 ## Keyboard
 
-`S` sketch, `V` select, `P` pull, `O` orbit, `F` frame, `A` Atlas, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Esc` cancel a binding. Truss: `J` joint, `M` member, `U` support, `L` load, `E` erase. Every drag handle also moves with the arrow keys.
+`Ctrl+K` or `/` opens the command list. `Ctrl+Z` / `Ctrl+Y` undo and redo. `Esc` cancels.
+
+- Solid: `S` sketch, `R` rectangle, `C` circle, `G` polygon, `V` select, `P` pull, `M` measure, `O` orbit.
+- Truss: `V` select, `J` joint, `M` member, `U` support, `L` load, `E` erase, `O` orbit.
+- View: `0` 3D, `1` top, `2` front, `3` right, `5` perspective or parallel, `F` frame, `\` inspector, `A` Atlas.
+
+Every drag handle also moves with the arrow keys.
 
 ## Rights
 
