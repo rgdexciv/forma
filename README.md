@@ -65,7 +65,7 @@ npm run dev          # http://localhost:5180
 To change the Rust core you need Rust with the `wasm32-unknown-unknown` target and `wasm-pack`:
 
 ```bash
-cargo test -p forma-core     # 116 tests
+cargo test -p forma-core     # 117 tests
 bash scripts/build-wasm.sh   # rebuilds apps/web/src/wasm/pkg and apps/web/public/wasm
 ```
 
@@ -75,7 +75,7 @@ On Windows the Rust steps run inside WSL; `scripts/wsl-cargo.sh` and `scripts/ws
 
 ```bash
 cargo test -p forma-core           # geometry, parser, solver, eigen, fields, truss, atlas
-cd apps/web && npm run test:e2e    # 15 browser tests against the running app
+cd apps/web && npm run test:e2e    # 17 browser tests against the running app
 ```
 
 The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change). They include the two acceptance scenarios:
@@ -88,6 +88,16 @@ The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change).
 With no configuration, share links carry the whole scene and work on any device; live answers and polls reach other tabs of the same browser.
 
 To connect a class across devices, create a Supabase project, enable anonymous sign-ins, run `supabase/migrations/0001_scenes.sql`, and copy `apps/web/.env.example` to `.env.local` with the project URL and anon key. This path is implemented but has not been run against a live project yet.
+
+## What is trusted
+
+Nothing that arrives from outside.
+
+- **Scenes** from links, storage and other people are rebuilt field by field with type and range checks. A link is refused if it is larger than 512 KB after inflation, and inflation stops at that size.
+- **Room messages.** Anyone holding a room link can put bytes on the channel. Messages that change what students see (a new frozen scene, a poll, a reveal) are signed by the instructor with an ECDSA P-256 key made for that room; the public key travels in the link. Students ignore unsigned, altered and replayed messages.
+- **Stored scenes.** The Supabase table cannot be listed or read directly. A link fetches exactly one scene by its unguessable id through one database function.
+
+Known limit: students are anonymous, so a poll counts one vote per connection, and a student who forges several connections can cast several votes. Poll results are a prediction prompt, not a record.
 
 ## Keyboard
 

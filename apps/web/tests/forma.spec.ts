@@ -535,3 +535,154 @@ test("presentation mode, dark canvas and reduced motion", async ({ page }) => {
   await tid(page, "hide-answers").click();
   expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="var-0-V"]')!).filter)).toContain("blur");
 });
+
+// ----------------------------------------------------------------- security
+
+test("a student's copy obeys only messages signed by the instructor", async ({ context, page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await tid(page, "classroom-open").click();
+  await tid(page, "freeze").click();
+  const link = await tid(page, "room-link").inputValue();
+  const params = new URLSearchParams(link.split("#")[1]);
+  const roomId = params.get("room")!;
+  expect(params.get("hk")).toMatch(/^[A-Za-z0-9_-]{80,100}$/);
+  expect(roomId.length).toBeGreaterThanOrEqual(32);
+
+  const student = await context.newPage();
+  await open(student, link);
+  await tid(student, "classroom").getByLabel("Close").click();
+
+  // A third tab sits on the same channel, records the traffic and forges messages.
+  const mallory = await context.newPage();
+  await mallory.goto("/");
+  await mallory.evaluate((id) => {
+    const w = window as unknown as { bc: BroadcastChannel; seen: Record<string, unknown>[] };
+    w.bc = new BroadcastChannel(`forma-room-${id}`);
+    w.seen = [];
+    w.bc.onmessage = (e) => w.seen.push(e.data);
+  }, roomId);
+
+  // Real instructor updates reach the student.
+  const refreeze = async (h: string) => {
+    await tid(page, "classroom").getByLabel("Close").click();
+    await type(page, "var-0-h", h);
+    await tid(page, "classroom-open").click();
+    await tid(page, "freeze").click();
+    await expect.poll(() => state<number>(student, "s.scene.solid.height")).toBe(Number(h));
+  };
+  await refreeze("7");
+  await refreeze("9");
+
+  const hostile = { v: 1, id: "x", title: "pwned", mode: "solid", solid: { shape: { kind: "rectangle", cx: 0, cy: 0, w: 1, d: 1, angle: 0 }, height: 1 } };
+  await mallory.evaluate((scene) => {
+    const w = window as unknown as { bc: BroadcastChannel; seen: Record<string, unknown>[] };
+    const frozen = w.seen.filter((m) => m.type === "freeze");
+    const far = Date.now() + 1e9;
+    w.bc.postMessage({ type: "freeze", from: "mallory", scene, prompt: "pwned" }); // unsigned
+    w.bc.postMessage({ type: "freeze", from: "mallory", seq: far, sig: "AAAA", scene, prompt: "pwned" }); // bad signature
+    w.bc.postMessage({ ...frozen[0], from: "mallory" }); // replay of the older, genuinely signed scene
+    w.bc.postMessage({ ...frozen[frozen.length - 1], seq: far, scene }); // real signature on altered content
+    w.bc.postMessage({ type: "poll", from: "mallory", seq: far + 1, sig: "AAAA", question: "pwned?", options: ["a", "b"] });
+    w.bc.postMessage("not even an object");
+    w.bc.postMessage({ type: "freeze" });
+  }, hostile);
+  await student.waitForTimeout(1500);
+  expect(await state(student, "s.scene.solid.height")).toBe(9);
+  expect(await state(student, "s.scene.title")).not.toContain("pwned");
+  expect(await state(student, "s.room.prompt")).not.toContain("pwned");
+  expect(await state(student, "s.room.poll")).toBeNull();
+
+  // Poll: one vote per sender, and only the instructor can reveal.
+  await tid(page, "poll-start").click();
+  await expect(tid(student, "poll")).toBeVisible();
+  await mallory.evaluate(() => {
+    const w = window as unknown as { bc: BroadcastChannel };
+    for (let i = 0; i < 25; i++) w.bc.postMessage({ type: "vote", from: "mallory", option: 1 });
+    w.bc.postMessage({ type: "vote", from: "mallory", option: 99 });
+    w.bc.postMessage({ type: "vote", from: "eve", option: "1" });
+    w.bc.postMessage({ type: "reveal", from: "mallory", seq: Date.now() + 2e9, sig: "AAAA" });
+  });
+  await tid(student, "poll-option-0").click();
+  await expect(tid(page, "poll-option-0")).toContainText("1");
+  expect(await state(page, "s.room.poll.votes")).toEqual([1, 1, 0]);
+  expect(await student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("true");
+  await tid(page, "poll-reveal").click();
+  await expect.poll(() => student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("false");
+});
+
+test("hostile links cannot stall the page or smuggle out-of-range values in", async ({ context, page }) => {
+  await open(page);
+  const links = await page.evaluate(async () => {
+    const b64 = (bytes: Uint8Array) => {
+      let s = "";
+      for (const b of bytes) s += String.fromCharCode(b);
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    };
+    const deflate = async (bytes: Uint8Array) => {
+      const cs = new CompressionStream("deflate-raw");
+      const w = cs.writable.getWriter();
+      void w.write(bytes as BufferSource);
+      void w.close();
+      return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    };
+    // 32 MB of zeros squeezes into a few kilobytes.
+    const bomb = "z" + b64(await deflate(new Uint8Array(32 * 1024 * 1024)));
+    const scene = {
+      v: 1,
+      id: "<img src=x onerror=alert(1)>",
+      title: "x".repeat(5000),
+      mode: "warp-drive",
+      t: 1e308,
+      solid: {
+        shape: { kind: "regular", cx: 0, cy: 0, r: 2, sides: 1e9, rotation: 0 },
+        height: 1e300,
+        unit: "parsecs",
+        cubeUnit: 1e-12,
+        view: "cubes",
+        equations: Array.from({ length: 2000 }, () => ({ src: "V = B * h", bind: { V: "volume", B: "nonsense", "not a name": "height" } })),
+        drivers: { height: "x".repeat(10000), bogus: "t" },
+      },
+      truss: { nodes: Array.from({ length: 20000 }, () => [0, 0, 0]) },
+      matrix: { m: [1, "a"] },
+      field: { fx: 42, half: -5 },
+    };
+    const evil = "z" + b64(await deflate(new TextEncoder().encode(JSON.stringify(scene))));
+    // The same scene padded past the size limit must be refused outright.
+    const fat = "z" + b64(await deflate(new TextEncoder().encode(JSON.stringify({ ...scene, pad: "y".repeat(600 * 1024) }))));
+    return { bomb, bombSize: bomb.length, evil, fat };
+  });
+  expect(links.bombSize).toBeLessThan(100_000);
+
+  // The bomb is refused before it can inflate; the app opens a blank workspace.
+  for (const fork of [links.bomb, links.fat, "z!!!!", "zAAAA", "j" + "A".repeat(50), "q123"]) {
+    const p = await context.newPage();
+    const t0 = Date.now();
+    await open(p, `/#fork=${fork}`);
+    expect(await state(p, "s.scene.solid.shape")).toBeNull();
+    expect(await state(p, "s.room.role")).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(60_000);
+    await p.close();
+  }
+
+  // A scene full of absurd values is rebuilt within bounds.
+  const p = await context.newPage();
+  await open(p, `/#fork=${links.evil}`);
+  expect(await state(p, "s.scene.mode")).toBe("solid");
+  expect(await state(p, "s.scene.solid.shape.sides")).toBe(24);
+  expect(await state(p, "s.scene.solid.height")).toBe(10000);
+  expect(await state(p, "s.scene.solid.unit")).toBe("cm");
+  expect(await state(p, "s.scene.solid.cubeUnit")).toBe(0.25);
+  expect(await state(p, "s.scene.solid.equations.length")).toBe(24);
+  expect(await state(p, "s.scene.solid.equations[0].bind")).toEqual({ V: "volume" });
+  expect(await state(p, "s.scene.solid.drivers")).toEqual({});
+  expect(await state(p, "s.scene.title")).toBe("Untitled sketch (my copy)");
+  expect(await state<string>(p, "s.scene.id")).toMatch(/^[a-z0-9]{1,40}$/);
+  expect(await state(p, "s.scene.truss.nodes.length")).toBe(3);
+  expect(await state(p, "s.scene.matrix.m.length")).toBe(9);
+  expect(await state(p, "s.scene.field.fx")).toBe("-y");
+  expect(await state(p, "s.scene.field.half")).toBe(0.5);
+  expect(await state(p, "s.scene.t")).toBe(1000000);
+  // And the page is still alive and usable.
+  await expect(tid(p, "m-volume")).toBeVisible();
+});
