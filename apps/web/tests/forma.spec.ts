@@ -1,0 +1,537 @@
+import { expect, test, type Page } from "@playwright/test";
+
+type Pt = { x: number; y: number };
+
+declare global {
+  interface Window {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    __forma: any;
+  }
+}
+
+const tid = (page: Page, id: string) => page.locator(`[data-testid="${id}"]`);
+
+async function open(page: Page, url = "/") {
+  await page.goto(url);
+  await page.waitForSelector('[data-testid="workspace"][data-ready="true"]', { timeout: 90_000 });
+  await page.waitForFunction(() => !!window.__forma);
+}
+
+const project = (page: Page, x: number, y: number, z: number): Promise<Pt> => page.evaluate(([a, b, c]) => window.__forma.project(a, b, c), [x, y, z]);
+const wpp = (page: Page): Promise<number> => page.evaluate(() => window.__forma.wpp());
+const state = <T>(page: Page, pick: string): Promise<T> => page.evaluate((p) => new Function("s", `return ${p}`)(window.__forma.store.getState()), pick);
+
+async function settle(page: Page) {
+  await page.waitForFunction(() => window.__forma.settled(), null, { timeout: 15_000 });
+  await page.waitForTimeout(150);
+}
+
+/** Trace a hand-drawn path through world points on the drafting plane. */
+async function stroke(page: Page, world: [number, number][], steps = 12) {
+  const px: Pt[] = [];
+  for (const [x, y] of world) px.push(await project(page, x, y, 0));
+  await page.mouse.move(px[0].x, px[0].y);
+  await page.mouse.down();
+  for (let i = 1; i < px.length; i++) await page.mouse.move(px[i].x, px[i].y, { steps });
+  await page.mouse.up();
+}
+
+/** Drag an overlay handle straight up by a number of world units. */
+async function pull(page: Page, handle: string, units: number, onStep?: () => Promise<void>) {
+  const box = (await tid(page, handle).boundingBox())!;
+  const k = await wpp(page);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const steps = 10;
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(x, y - ((units / k) * i) / steps);
+    if (onStep) await onStep();
+  }
+  await page.mouse.up();
+}
+
+async function type(page: Page, id: string, value: string) {
+  const el = tid(page, id);
+  await el.fill(value);
+  await el.press("Enter");
+}
+
+async function loadAtlas(page: Page, query: string, id: string) {
+  await tid(page, "atlas-open").click();
+  await tid(page, "atlas-search").fill(query);
+  await tid(page, `atlas-${id}`).locator("button").first().click();
+  await tid(page, `atlas-load-${id}`).click();
+  await expect(tid(page, "atlas")).toHaveCount(0);
+  await settle(page);
+}
+
+// --------------------------------------------------------------------------
+
+test("Double-Volume Test: draw, size, extrude, drag, then solve height from volume", async ({ page }) => {
+  await open(page);
+
+  // Open blank canvas.
+  await expect(page.getByText("Draw a shape to begin")).toBeVisible();
+  expect(await state(page, "s.scene.solid.shape")).toBeNull();
+  expect(await page.evaluate(() => window.__forma.pose().polar)).toBeLessThan(0.01);
+
+  // Draw a rectangle, roughly, by hand.
+  await stroke(page, [
+    [-6.9, -1.1],
+    [-2.1, -0.9],
+    [-1.9, 1.05],
+    [-7.1, 0.9],
+    [-6.9, -1.1],
+  ]);
+  await expect(tid(page, "dim-width")).toBeVisible();
+  expect(await state(page, "s.scene.solid.shape.kind")).toBe("rectangle");
+  expect(await state(page, "s.scene.solid.shape.angle")).toBe(0);
+
+  // Set 4 cm x 3 cm.
+  await tid(page, "dim-width").locator("input").fill("4");
+  await tid(page, "dim-width").locator("input").press("Enter");
+  await tid(page, "dim-depth").locator("input").fill("3");
+  await tid(page, "dim-depth").locator("input").press("Enter");
+  await expect(tid(page, "dim-width").locator("input")).toHaveValue("4");
+  await expect(tid(page, "dim-depth").locator("input")).toHaveValue("3");
+  await expect(tid(page, "dim-width").locator(".unit")).toHaveText("cm");
+  await expect(tid(page, "m-base-area")).toHaveText("12.00");
+
+  // Extrude to 5 cm: V = 60 cm3. The camera leaves the flat drafting view.
+  await pull(page, "handle-height", 5);
+  await settle(page);
+  expect(await state(page, "s.scene.solid.height")).toBe(5);
+  await expect(tid(page, "var-1-V")).toHaveValue("60.00");
+  await expect(tid(page, "var-1-h")).toHaveValue("5.00");
+  expect(await page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(0.8);
+  const before = await page.evaluate(() => window.__forma.solidBuffer());
+
+  // Drag height to 10 cm: V = 120 cm3 while the base area stays 12 cm2.
+  const seen: number[] = [];
+  await pull(page, "handle-height", 5, async () => {
+    seen.push(await state<number>(page, "s.metrics.volume"));
+  });
+  await settle(page);
+  expect(await state(page, "s.scene.solid.height")).toBe(10);
+  await expect(tid(page, "var-1-V")).toHaveValue("120.00");
+  await expect(tid(page, "var-0-A")).toHaveValue("12.00");
+  await expect(tid(page, "m-base-area")).toHaveText("12.00");
+  // The volume followed the hand continuously, never stepping backward.
+  expect(seen.length).toBeGreaterThan(5);
+  expect([...seen].sort((a, b) => a - b)).toEqual(seen);
+  expect(seen[0]).toBeGreaterThanOrEqual(60);
+  // The drag rewrote the engine's vertex buffer in place: same address, same length.
+  const after = await page.evaluate(() => window.__forma.solidBuffer());
+  expect(after.ptr).toBe(before.ptr);
+  expect(after.len).toBe(before.len);
+
+  // Lock w and d, enter V = 96: the height solves to 8.00 cm.
+  await tid(page, "lock-1-w").click();
+  await tid(page, "lock-1-d").click();
+  await expect(tid(page, "lock-1-w")).toHaveAttribute("aria-pressed", "true");
+  await type(page, "var-1-V", "96");
+  await settle(page);
+  await expect(tid(page, "var-1-h")).toHaveValue("8.00");
+  await expect(tid(page, "var-1-V")).toHaveValue("96.00");
+  await expect(tid(page, "dim-height").locator("input")).toHaveValue("8");
+  expect(await state<number>(page, "s.scene.solid.height")).toBeCloseTo(8, 9);
+  expect(await state<number>(page, "s.metrics.volume")).toBeCloseTo(96, 9);
+  // w and d did not move.
+  expect(await state(page, "[s.scene.solid.shape.w, s.scene.solid.shape.d]")).toEqual([4, 3]);
+});
+
+test("Truss Load Test: build a triangle truss, drag the apex down, compression and heat rise", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radio", { name: "Truss" }).click();
+  await settle(page);
+
+  // Clear the example and build the truss by hand.
+  await tid(page, "tool-erase").click();
+  for (let i = 0; i < 3; i++) await tid(page, "truss-node-0").click();
+  expect(await state(page, "s.scene.truss.nodes.length")).toBe(0);
+
+  await tid(page, "tool-node").click();
+  for (const [x, z] of [
+    [-4, 0],
+    [4, 0],
+    [0, 5],
+  ]) {
+    const p = await project(page, x, 0, z);
+    await page.mouse.click(p.x, p.y);
+  }
+  expect(await state(page, "s.scene.truss.nodes")).toEqual([
+    [-4, 0, 0],
+    [4, 0, 0],
+    [0, 0, 5],
+  ]);
+
+  await tid(page, "tool-member").click();
+  for (const [a, b] of [
+    [0, 1],
+    [0, 2],
+    [1, 2],
+  ]) {
+    await tid(page, `truss-node-${a}`).click();
+    await tid(page, `truss-node-${b}`).click();
+  }
+  expect(await state(page, "s.scene.truss.members")).toEqual([
+    [0, 1],
+    [0, 2],
+    [1, 2],
+  ]);
+  // No supports yet: the solver says why it cannot answer.
+  await expect(tid(page, "truss-error")).toContainText("support");
+
+  await tid(page, "tool-support").click();
+  await tid(page, "truss-node-0").click(); // pin
+  await tid(page, "truss-node-1").click(); // pin
+  await tid(page, "truss-node-1").click(); // roller
+  expect(await state(page, "s.scene.truss.supports")).toEqual([
+    { node: 0, kind: "pin" },
+    { node: 1, kind: "roller" },
+  ]);
+
+  await tid(page, "tool-load").click();
+  await tid(page, "truss-node-2").click();
+  await tid(page, "tool-select").click();
+  await tid(page, "truss-node-2").click();
+  await type(page, "load-z", "-500");
+  expect(await state(page, "s.scene.truss.loads")).toEqual([{ node: 2, force: [0, 0, -500] }]);
+
+  // Hand statics: each rafter carries 250 / sin(theta), sin = 5 / sqrt(41).
+  const rafter = (h: number) => 250 / (h / Math.hypot(4, h));
+  await expect(tid(page, "max-compression")).toHaveText(rafter(5).toFixed(1));
+  await expect(tid(page, "max-tension")).toHaveText((250 / (5 / 4)).toFixed(1));
+  await expect(tid(page, "reaction-0")).toContainText("250.0 up");
+  await expect(tid(page, "reaction-1")).toContainText("250.0 up");
+
+  const heat0 = await page.evaluate(() => window.__forma.trussHeat());
+  const red = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--compression").trim());
+  expect(heat0[1].scalar).toBeCloseTo(-rafter(5) / 500, 4);
+  expect(heat0[0].scalar).toBeGreaterThan(0); // the tie is in tension
+
+  // Drag the apex down from z = 5 to z = 2.
+  const from = (await tid(page, "truss-node-2").boundingBox())!;
+  const to = await project(page, 0, 0, 2);
+  const cx = from.x + from.width / 2;
+  const cy = from.y + from.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  const compression: number[] = [];
+  const heat: number[] = [];
+  for (let i = 1; i <= 6; i++) {
+    await page.mouse.move(cx + ((to.x - cx) * i) / 6, cy + ((to.y - cy) * i) / 6);
+    compression.push(Number(await tid(page, "max-compression").textContent()));
+    heat.push((await page.evaluate(() => window.__forma.trussHeat()))[1].scalar);
+  }
+  await page.mouse.up();
+  expect(await state(page, "s.scene.truss.nodes[2]")).toEqual([0, 0, 2]);
+
+  // Compression magnitude increases at every step of the drag.
+  expect(compression[0]).toBeGreaterThan(rafter(5));
+  for (let i = 1; i < compression.length; i++) expect(compression[i]).toBeGreaterThan(compression[i - 1]);
+  await expect(tid(page, "max-compression")).toHaveText(rafter(2).toFixed(1));
+
+  // The heatmap attribute shifts toward peak red and reaches it.
+  for (let i = 1; i < heat.length; i++) expect(heat[i]).toBeLessThanOrEqual(heat[i - 1]);
+  const heat1 = await page.evaluate(() => window.__forma.trussHeat());
+  expect(heat1[1].scalar).toBe(-1);
+  expect(heat1[2].scalar).toBe(-1);
+  const hex = (c: number[]) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  expect(hex(heat1[1].color)).toBe(red.toLowerCase());
+  // Redder than before: more red, less of the neutral grey.
+  expect(heat1[1].color[0] - heat1[1].color[2]).toBeGreaterThan(heat0[1].color[0] - heat0[1].color[2]);
+  await expect(tid(page, "truss-member-1")).toHaveAttribute("aria-label", /compression/);
+  await expect(tid(page, "truss-member-0")).toHaveAttribute("aria-label", /tension/);
+});
+
+// --------------------------------------------------------------------------
+
+test("inverse solve asks which dimension gives way when several are free", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await expect(tid(page, "var-0-V")).toHaveValue("60.00");
+  await type(page, "var-0-V", "120");
+  await expect(tid(page, "solve-for-w")).toBeVisible();
+  await expect(tid(page, "solve-for-h")).toBeVisible();
+  await tid(page, "solve-for-w").click();
+  await settle(page);
+  await expect(tid(page, "var-0-w")).toHaveValue("8.00");
+  await expect(tid(page, "var-0-h")).toHaveValue("5.00");
+
+  // Every dimension locked: nothing can change, and the app says so.
+  for (const v of ["w", "d", "h"]) await tid(page, `lock-0-${v}`).click();
+  await type(page, "var-0-V", "30");
+  await expect(tid(page, "notice")).toContainText("locked");
+  await expect(tid(page, "var-0-V")).toHaveValue("120.00");
+});
+
+test("skewing a right triangle explains why Pythagoras fails and offers the Law of Cosines", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "pythagoras", "pythagorean-theorem");
+  await expect(tid(page, "eq-src-0")).toHaveValue("a^2 + b^2 = c^2");
+  await expect(tid(page, "var-0-c")).toHaveValue("5.00");
+  await expect(tid(page, "assumption-callout")).toHaveCount(0);
+
+  // Open the right angle to 70 degrees.
+  const angle = tid(page, "dim-angleC").locator("input");
+  await expect(angle).toHaveValue("90");
+  await angle.fill("70");
+  await angle.press("Enter");
+  const callout = tid(page, "assumption-callout");
+  await expect(callout).toContainText("70.0");
+  await expect(callout).toContainText("no longer holds");
+  await expect(callout).toContainText("Law of Cosines");
+
+  await tid(page, "use-cosines").click();
+  await expect(tid(page, "eq-src-0")).toHaveValue("c^2 = a^2 + b^2 - 2*a*b*cos(C)");
+  await expect(tid(page, "assumption-callout")).toHaveCount(0);
+  await expect(tid(page, "eq-0")).toContainText("The equation holds");
+  // c from the law of cosines: sqrt(16 + 9 - 24 cos 70).
+  await expect(tid(page, "var-0-c")).toHaveValue(Math.sqrt(25 - 24 * Math.cos((70 * Math.PI) / 180)).toFixed(2));
+});
+
+test("live parsing: errors with positions, unit mismatches, unbound variables and binding by click", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+
+  // A broken equation is refused with the place it broke.
+  await tid(page, "eq-new").fill("V = w * (d + ");
+  await expect(page.getByText(/Character 13: expected a value/)).toBeVisible();
+  await expect(tid(page, "eq-add")).toBeDisabled();
+
+  // Adding a length to an area is caught by the unit checker.
+  await tid(page, "eq-new").fill("V = w * d + h");
+  await tid(page, "eq-add").click();
+  await expect(tid(page, "eq-1")).toContainText("Units do not match");
+
+  // An unknown name is shown as unbound, then bound by clicking an edge of the model.
+  await tid(page, "eq-new").fill("k = 2 * q");
+  await tid(page, "eq-add").click();
+  await expect(tid(page, "chip-2-q")).toHaveAttribute("data-state", "unbound");
+  await expect(tid(page, "var-2-k")).toHaveValue("2.00");
+  await tid(page, "chip-2-q").click();
+  await expect(tid(page, "chip-2-q")).toHaveAttribute("data-state", "armed");
+  // The front vertical edge of the 4 x 3 x 5 box stands for its height.
+  const edge = await project(page, 2, -1.5, 2.5);
+  await page.mouse.click(edge.x, edge.y);
+  await expect(tid(page, "chip-2-q")).toHaveAttribute("data-state", "bound");
+  await expect(tid(page, "var-2-q")).toHaveValue("5.00");
+  await expect(tid(page, "var-2-k")).toHaveValue("10.00");
+  expect(await state(page, "s.scene.solid.equations[2].bind.q")).toBe("height");
+});
+
+test("studies: unit cubes, net and cross-section report exact measures", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await expect(tid(page, "cube-count")).toContainText("5 layers");
+  await expect(tid(page, "cube-count")).toContainText("12 cubes = 60 cubes");
+  await tid(page, "peel").fill("2");
+  await expect(tid(page, "cube-count")).toContainText("= 24 cubes");
+
+  await tid(page, "study-unfold").click();
+  await settle(page);
+  await expect(tid(page, "net-area")).toHaveText("94.00");
+  expect(await state<number>(page, "s.scene.solid.unfold")).toBe(1);
+
+  await tid(page, "study-slice").click();
+  await expect(tid(page, "slice-area")).toHaveText("12.00");
+  await expect(tid(page, "slice-perimeter")).toHaveText("14.00");
+  await tid(page, "slice-tilt").fill("45");
+  // A 45 degree cut across the 4 cm width: 4 * sqrt(2) by 3.
+  await expect(tid(page, "slice-area")).toHaveText((12 * Math.SQRT2).toFixed(2));
+});
+
+test("least surface area: the graph finds the cube and moves the model there", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "least material", "least-material-box");
+  const side = Math.cbrt(60);
+  await expect(tid(page, "x-min")).toHaveText(side.toFixed(2));
+  await expect(tid(page, "sa-min")).toHaveText((6 * side * side).toFixed(2));
+  await expect(tid(page, "sa-now")).toHaveText("128.00");
+  await tid(page, "go-min").click();
+  await expect(tid(page, "sa-now")).toHaveText((6 * side * side).toFixed(2), { timeout: 8000 });
+  await expect(tid(page, "m-volume")).toHaveText("60.00");
+  expect(await state<number>(page, "s.scene.solid.height")).toBeCloseTo(side, 4);
+});
+
+test("a dimension can be driven by time", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await expect(tid(page, "time")).toHaveCount(0);
+  const h = tid(page, "dim-height").locator("input");
+  await h.fill("4 + 2*sin(t)");
+  await h.press("Enter");
+  await expect(tid(page, "time")).toBeVisible();
+  await tid(page, "time").fill("1.57");
+  expect(await state<number>(page, "s.scene.solid.height")).toBeCloseTo(4 + 2 * Math.sin(1.57), 6);
+  await expect(tid(page, "var-0-V")).toHaveValue((12 * (4 + 2 * Math.sin(1.57))).toFixed(2));
+});
+
+test("undo and redo walk the Rust command history", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await type(page, "var-0-h", "7");
+  await expect(tid(page, "var-0-V")).toHaveValue("84.00");
+  await page.locator("body").press("Control+z");
+  await expect(tid(page, "var-0-V")).toHaveValue("60.00");
+  await tid(page, "redo").click();
+  await expect(tid(page, "var-0-V")).toHaveValue("84.00");
+  await tid(page, "undo").click();
+  await tid(page, "undo").click();
+  await expect(page.getByText("Draw a shape to begin")).toBeVisible();
+});
+
+test("the sketch rationalizer recognises a circle and a triangle", async ({ page }) => {
+  await open(page);
+  const circle: [number, number][] = [];
+  for (let i = 0; i <= 40; i++) {
+    const a = (i / 38) * 2 * Math.PI;
+    circle.push([-4 + 2.95 * Math.cos(a) * (1 + 0.03 * Math.sin(5 * a)), 0.1 + 3.05 * Math.sin(a)]);
+  }
+  await stroke(page, circle, 2);
+  expect(await state(page, "s.scene.solid.shape")).toEqual({ kind: "circle", cx: -4, cy: 0, r: 3 });
+  await expect(tid(page, "eq-src-0")).toHaveValue("A = pi * r^2");
+
+  await tid(page, "tool-sketch").click();
+  await stroke(page, [
+    [-6.05, -2.1],
+    [-1.9, -1.95],
+    [-6.1, 1.05],
+    [-6.05, -2.1],
+  ]);
+  expect(await state(page, "s.scene.solid.shape.kind")).toBe("triangle");
+  expect(await state(page, "s.scene.solid.shape.right_at")).toBe(0);
+  await expect(tid(page, "var-0-c")).toHaveValue("5.00");
+});
+
+test("Math Atlas: plain-language search, filters and loading a model", async ({ page }) => {
+  await open(page);
+  await tid(page, "atlas-open").click();
+  const rows = tid(page, "atlas-results").locator("li[data-testid]");
+  expect(await rows.count()).toBeGreaterThanOrEqual(35);
+  await tid(page, "atlas-search").fill("how much wrapping paper for a box");
+  await expect(rows.first()).toHaveAttribute("data-testid", "atlas-box-surface-area");
+  await tid(page, "atlas-search").fill("");
+  await tid(page, "atlas-subject").selectOption("linear algebra");
+  await expect(rows).toHaveCount(6);
+  await page.getByRole("radio", { name: "School" }).click();
+  await expect(rows).toHaveCount(0);
+  await page.getByRole("radio", { name: "All" }).click();
+  await tid(page, "atlas-eigenvectors").locator("button").first().click();
+  await expect(tid(page, "atlas-eigenvectors")).toContainText("Holds when");
+  await tid(page, "atlas-load-eigenvectors").click();
+  await settle(page);
+  expect(await state(page, "s.scene.mode")).toBe("matrix");
+  await expect(tid(page, "det")).toHaveText("3.000");
+  await expect(tid(page, "eigen-list")).toContainText("3.000");
+  await expect(tid(page, "eigen-list")).toContainText("along (0.71, 0.71, 0.00)");
+});
+
+test("surface, field and matrix benches compute what calculus says they should", async ({ page }) => {
+  await open(page);
+
+  // Gradient descent on a bowl ends at its lowest point.
+  await page.getByRole("radio", { name: "Surface" }).click();
+  await settle(page);
+  await expect(tid(page, "surface-grad")).toHaveText("(-1.80, 3.00)");
+  await tid(page, "surface-rate").fill("-0.5");
+  await expect(tid(page, "surface-end")).toHaveText("(0, 0)");
+  await tid(page, "descend").click();
+
+  // A rotation has curl 2 and no flux; a source field obeys the divergence theorem.
+  await page.getByRole("radio", { name: "Field" }).click();
+  await settle(page);
+  await expect(tid(page, "flux")).toHaveText("0.000");
+  await expect(tid(page, "curl")).toHaveText("(0.00, 0.00, 2.00)");
+  await type(page, "field-fx", "x");
+  await type(page, "field-fy", "y");
+  await type(page, "field-fz", "z");
+  await expect(tid(page, "div")).toHaveText("3.000");
+  const flux = Number(await tid(page, "flux").textContent());
+  expect(Math.abs(flux - 4 * Math.PI * 1.5 ** 3)).toBeLessThan(0.05);
+  await expect(tid(page, "flux-label")).toContainText("flux = 42.");
+
+  // A shear keeps volume and has too few eigenvectors.
+  await page.getByRole("radio", { name: "Matrix" }).click();
+  await settle(page);
+  for (const [i, v] of [1, 1, 0, 0, 1, 0, 0, 0, 1].entries()) await type(page, `m-${i}`, String(v));
+  await expect(tid(page, "det")).toHaveText("1.000");
+  await expect(tid(page, "eigen-list")).toContainText("the matrix shears");
+});
+
+test("workspaces persist in IndexedDB across a reload", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "volume of a can", "cylinder-volume");
+  await type(page, "title", "My can");
+  await type(page, "var-0-h", "9");
+  await page.waitForTimeout(900);
+  await open(page);
+  await expect(tid(page, "title")).toHaveValue("My can");
+  await expect(tid(page, "var-0-h")).toHaveValue("9.00");
+  expect(await state(page, "s.scene.solid.shape.kind")).toBe("circle");
+});
+
+test("classroom: freeze, fork from the link, submit back, compare, poll and reveal", async ({ context, page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await tid(page, "classroom-open").click();
+  await tid(page, "freeze").click();
+  const link = await tid(page, "room-link").inputValue();
+  expect(link).toContain("#room=");
+
+  // A student opens the link in another tab and gets an independent copy.
+  const student = await context.newPage();
+  await open(student, link);
+  await expect(tid(student, "title")).toHaveValue("Volume by counting cubes (my copy)");
+  expect(await state(student, "s.room.role")).toBe("student");
+  await expect(tid(student, "classroom")).toContainText("which uses less material");
+  await tid(student, "classroom").getByLabel("Close").click();
+
+  // The student reshapes their copy to 5 x 4 x 3 (same volume, less material) and submits.
+  await type(student, "var-0-w", "5");
+  await type(student, "var-0-d", "4");
+  await type(student, "var-0-h", "3");
+  await expect(tid(student, "var-0-V")).toHaveValue("60.00");
+  await tid(student, "classroom-open").click();
+  await tid(student, "student-name").fill("Aiko");
+  await tid(student, "submit").click();
+
+  // The instructor's scene is untouched and the answer arrives.
+  await expect(tid(page, "submissions")).toContainText("Aiko");
+  await expect(tid(page, "submissions")).toContainText("94.00"); // 2(20 + 15 + 12)
+  expect(await state(page, "s.scene.solid.shape.w")).toBe(4);
+  await tid(page, "compare").click();
+  await expect(page.locator('[data-overlay="solid:ghost:0"]')).toContainText("Aiko: SA 94");
+
+  // Prediction poll: students vote blind, then the instructor reveals.
+  await tid(page, "poll-start").click();
+  await expect(tid(student, "poll")).toBeVisible();
+  expect(await student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("true");
+  await tid(student, "poll-option-0").click();
+  await expect(tid(page, "poll-option-0")).toContainText("1");
+  await tid(page, "poll-reveal").click();
+  await expect.poll(() => student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("false");
+});
+
+test("presentation mode, dark canvas and reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  // With reduced motion the solve lands at once instead of gliding.
+  await tid(page, "lock-0-w").click();
+  await tid(page, "lock-0-d").click();
+  await type(page, "var-0-V", "96");
+  await expect(tid(page, "var-0-h")).toHaveValue("8.00", { timeout: 1000 });
+
+  await tid(page, "theme").click();
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(11, 15, 25)");
+  await tid(page, "classroom-open").click();
+  await tid(page, "present").click();
+  expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe("18px");
+  await expect(tid(page, "tool-sketch")).toHaveCount(0);
+  await tid(page, "hide-answers").click();
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="var-0-V"]')!).filter)).toContain("blur");
+});
