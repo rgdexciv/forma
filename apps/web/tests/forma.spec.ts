@@ -407,6 +407,149 @@ test("the sketch rationalizer recognises a circle and a triangle", async ({ page
   await expect(tid(page, "var-0-c")).toHaveValue("5.00");
 });
 
+/** Press at one world point on the table and let go at another. */
+async function drag(page: Page, from: [number, number], to: [number, number], key?: string) {
+  const a = await project(page, from[0], from[1], 0);
+  const b = await project(page, to[0], to[1], 0);
+  await page.mouse.move(a.x, a.y);
+  if (key) await page.keyboard.down(key);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 6 });
+  await page.mouse.up();
+  if (key) await page.keyboard.up(key);
+}
+
+test("shape tools draw exact rectangles, squares, circles and polygons", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("r");
+  await expect(tid(page, "tool-rect")).toHaveAttribute("aria-pressed", "true");
+  await drag(page, [-6.1, -2.05], [-0.9, 0.95]);
+  expect(await state(page, "s.scene.solid.shape")).toEqual({ kind: "rectangle", cx: -3.5, cy: -0.5, w: 5, d: 3, angle: 0 });
+  await expect(tid(page, "m-base-area")).toHaveText("15.00");
+
+  await page.keyboard.press("r");
+  await drag(page, [-6, -2], [-2, 0], "Shift");
+  expect(await state(page, "[s.scene.solid.shape.w, s.scene.solid.shape.d]")).toEqual([4, 4]);
+
+  await page.keyboard.press("c");
+  await drag(page, [-4, 0], [-1.4, 0]);
+  expect(await state(page, "s.scene.solid.shape")).toEqual({ kind: "circle", cx: -4, cy: 0, r: 2.5 });
+
+  await page.keyboard.press("g");
+  await page.getByRole("button", { name: "More sides" }).click();
+  await page.getByRole("button", { name: "More sides" }).click();
+  await expect(tid(page, "sides")).toHaveText("8");
+  await drag(page, [-4, 0], [-2, 0]);
+  expect(await state(page, "[s.scene.solid.shape.kind, s.scene.solid.shape.sides, s.scene.solid.shape.r]")).toEqual(["regular", 8, 2]);
+});
+
+test("a cylinder is measured as a true circle, not as the polygon it is drawn with", async ({ page }) => {
+  await open(page);
+  await tid(page, "start-cylinder").click();
+  await settle(page);
+  const V = Math.PI * 4 * 5;
+  await expect(tid(page, "m-volume")).toHaveText(V.toFixed(2));
+  await expect(tid(page, "m-surface-area")).toHaveText((2 * Math.PI * 4 + 2 * Math.PI * 2 * 5).toFixed(2));
+  await expect(tid(page, "eq-1")).not.toContainText("Check the formula");
+  await tid(page, "study-slice").click();
+  await expect(tid(page, "slice-area")).toHaveText((Math.PI * 4).toFixed(2));
+});
+
+test("the measuring tool takes corners and gives the space diagonal", async ({ page }) => {
+  await open(page);
+  await tid(page, "start-box").click();
+  await settle(page);
+  await page.keyboard.press("m");
+  for (const p of [
+    [-2, -1.5, 0],
+    [2, 1.5, 5],
+  ]) {
+    // A few pixels off: the corner pulls the point in.
+    const q = await project(page, p[0], p[1], p[2]);
+    await page.mouse.move(q.x + 5, q.y - 4);
+    await page.mouse.click(q.x + 5, q.y - 4);
+  }
+  await expect(tid(page, "rule")).toContainText(`${Math.hypot(4, 3, 5).toFixed(2)} cm`);
+  await expect(tid(page, "rule")).toContainText("Δx 4  Δy 3  Δz 5");
+  await page.keyboard.press("Escape");
+  await expect(tid(page, "rule")).toHaveCount(0);
+});
+
+test("the command list runs tools, views and formulas from the keyboard", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Control+k");
+  await tid(page, "palette-input").fill("cylinder vol");
+  await expect(tid(page, "cmd-atlas:cylinder-volume")).toBeVisible();
+  await tid(page, "palette-input").fill("matrix");
+  await expect(tid(page, "cmd-bench-matrix")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(tid(page, "palette")).toHaveCount(0);
+  expect(await state(page, "s.scene.mode")).toBe("matrix");
+  await settle(page);
+
+  await page.keyboard.press("Control+k");
+  await tid(page, "palette-input").fill("top view");
+  await page.keyboard.press("Enter");
+  await settle(page);
+  expect(await page.evaluate(() => window.__forma.pose().polar)).toBeLessThan(0.01);
+  // Clicking a face of the view cube turns the camera too.
+  await page.keyboard.press("0");
+  await settle(page);
+  await tid(page, "view-front").click();
+  await settle(page);
+  expect(await page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(1.5);
+});
+
+test("exports: an STL in millimetres and a net at true size", async ({ page }) => {
+  await open(page);
+  await tid(page, "start-box").click();
+  await settle(page);
+  const grab = async (id: string) => {
+    await tid(page, "export-open").click();
+    const wait = page.waitForEvent("download");
+    await tid(page, id).click();
+    const file = await wait;
+    const chunks: Buffer[] = [];
+    for await (const c of await file.createReadStream()) chunks.push(c as Buffer);
+    return { name: file.suggestedFilename(), body: Buffer.concat(chunks) };
+  };
+
+  const stl = await grab("export-stl");
+  expect(stl.name).toMatch(/\.stl$/);
+  const count = stl.body.readUInt32LE(80);
+  expect(count).toBe(12);
+  expect(stl.body.length).toBe(84 + 50 * count);
+  // Signed volume of the closed mesh: 40 x 30 x 50 mm, with every face turned outward.
+  let volume = 0;
+  for (let t = 0; t < count; t++) {
+    const v = Array.from({ length: 9 }, (_, i) => stl.body.readFloatLE(84 + t * 50 + 12 + i * 4));
+    volume += (v[0] * (v[4] * v[8] - v[5] * v[7]) - v[1] * (v[3] * v[8] - v[5] * v[6]) + v[2] * (v[3] * v[7] - v[4] * v[6])) / 6;
+  }
+  expect(volume).toBeCloseTo(60_000, 0);
+
+  const net = (await grab("export-net")).body.toString("utf8");
+  const [, w, h] = /width="([\d.]+)mm" height="([\d.]+)mm"/.exec(net)!;
+  // Four walls in a strip (2 x 40 + 2 x 30), a lid and a base beside one of them, and a 5 mm margin.
+  expect([Number(w), Number(h)].sort((a, b) => a - b)).toEqual([expect.closeTo(120, 1), expect.closeTo(150, 1)]);
+
+  const png = await grab("export-png");
+  expect(png.body.subarray(1, 4).toString()).toBe("PNG");
+  expect(png.body.readUInt32BE(16)).toBe(2880);
+});
+
+test("an equation can be graphed, with its exact derivative", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "volume of a can", "cylinder-volume");
+  await tid(page, "graph-0").click();
+  await page.getByRole("button", { name: "r", exact: true }).click();
+  // dV/dr = 2 pi r h at r = 2, h = 5.
+  const card = tid(page, "eq-0");
+  await expect(card).toContainText((2 * Math.PI * 2 * 5).toFixed(2));
+  const box = (await tid(page, "eq-graph").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+  expect(await state<number>(page, "s.scene.solid.shape.r")).toBeGreaterThan(2.5);
+});
+
 test("Math Atlas: plain-language search, filters and loading a model", async ({ page }) => {
   await open(page);
   await tid(page, "atlas-open").click();
@@ -421,7 +564,7 @@ test("Math Atlas: plain-language search, filters and loading a model", async ({ 
   await expect(rows).toHaveCount(0);
   await page.getByRole("radio", { name: "All" }).click();
   await tid(page, "atlas-eigenvectors").locator("button").first().click();
-  await expect(tid(page, "atlas-eigenvectors")).toContainText("Holds when");
+  await expect(tid(page, "atlas-detail")).toContainText("Holds when");
   await tid(page, "atlas-load-eigenvectors").click();
   await settle(page);
   expect(await state(page, "s.scene.mode")).toBe("matrix");
@@ -612,6 +755,8 @@ test("a student's copy obeys only messages signed by the instructor", async ({ c
 });
 
 test("hostile links cannot stall the page or smuggle out-of-range values in", async ({ context, page }) => {
+  // Eight page loads in one test. Each still has its own limit below.
+  test.setTimeout(300_000);
   await open(page);
   const links = await page.evaluate(async () => {
     const b64 = (bytes: Uint8Array) => {
