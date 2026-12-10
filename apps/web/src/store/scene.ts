@@ -214,22 +214,191 @@ export function newScene(): Scene {
   };
 }
 
-/** Accept a scene from storage or a link, filling anything missing. */
+// ---------------------------------------------------------- validation --
+// Scenes arrive from links, from other people in a classroom and from
+// storage. Nothing in them is trusted: every field is checked for type and
+// range and rebuilt, and anything that fails falls back to a safe default.
+
+const MEASURE_IDS = new Set<string>([
+  "width", "depth", "height", "radius", "sides", "sideA", "sideB", "sideC", "angleA", "angleB", "angleC",
+  "baseArea", "basePerimeter", "volume", "surfaceArea", "lateralArea", "vertices", "edges", "faces", "time",
+]);
+const MODES: Mode[] = ["solid", "surface", "field", "matrix", "truss"];
+const VIEWS: SolidTool[] = ["none", "slice", "unfold", "cubes", "optimize"];
+const UNITS = ["mm", "cm", "m", "in"];
+const NAME = /^[\p{L}_][\p{L}\p{N}_]{0,31}$/u;
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SPAN = 1e4;
+const MAX_POINTS = 400;
+const MAX_EQUATIONS = 24;
+const MAX_EXPR = 300;
+const MAX_NODES = 200;
+const MAX_MEMBERS = 800;
+
+type Rec = Record<string, unknown>;
+const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const num = (v: unknown, lo: number, hi: number, fallback: number) => (finite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
+const text = (v: unknown, max: number, fallback: string) => (typeof v === "string" && v.length <= max ? v : fallback);
+const expr = (v: unknown, fallback: string) => (typeof v === "string" && v.trim() !== "" && v.length <= MAX_EXPR ? v : fallback);
+const pt2 = (v: unknown): [number, number] | null => (Array.isArray(v) && finite(v[0]) && finite(v[1]) && Math.abs(v[0]) <= SPAN && Math.abs(v[1]) <= SPAN ? [v[0], v[1]] : null);
+const pt3 = (v: unknown, span = SPAN): [number, number, number] | null =>
+  Array.isArray(v) && finite(v[0]) && finite(v[1]) && finite(v[2]) && Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) <= span ? [v[0], v[1], v[2]] : null;
+
+function cleanShape(raw: unknown): ShapeJson | null {
+  const r = rec(raw);
+  const points = (min: number): [number, number][] | null => {
+    if (!Array.isArray(r.points) || r.points.length < min || r.points.length > MAX_POINTS) return null;
+    const out = r.points.map(pt2);
+    return out.every((p) => p !== null) ? (out as [number, number][]) : null;
+  };
+  const cx = num(r.cx, -SPAN, SPAN, 0);
+  const cy = num(r.cy, -SPAN, SPAN, 0);
+  switch (r.kind) {
+    case "rectangle": {
+      if (!finite(r.w) || !finite(r.d) || r.w <= 0 || r.d <= 0) return null;
+      return { kind: "rectangle", cx, cy, w: Math.min(r.w, SPAN), d: Math.min(r.d, SPAN), angle: num(r.angle, -7, 7, 0) };
+    }
+    case "circle":
+      return finite(r.r) && r.r > 0 ? { kind: "circle", cx, cy, r: Math.min(r.r, SPAN) } : null;
+    case "regular":
+      return finite(r.r) && r.r > 0 && finite(r.sides)
+        ? { kind: "regular", cx, cy, r: Math.min(r.r, SPAN), sides: Math.round(num(r.sides, 3, 24, 6)), rotation: num(r.rotation, -7, 7, 0) }
+        : null;
+    case "triangle": {
+      const p = points(3);
+      return p && p.length === 3 ? { kind: "triangle", points: p, right_at: r.right_at === 0 || r.right_at === 1 || r.right_at === 2 ? r.right_at : null } : null;
+    }
+    case "polygon": {
+      const p = points(3);
+      return p ? { kind: "polygon", points: p } : null;
+    }
+    case "spline": {
+      const p = points(2);
+      return p ? { kind: "spline", points: p, closed: r.closed === true } : null;
+    }
+    case "line": {
+      const a = pt2(r.a);
+      const b = pt2(r.b);
+      return a && b ? { kind: "line", a, b } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function cleanEquations(raw: unknown): Equation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Equation[] = [];
+  for (const item of raw.slice(0, MAX_EQUATIONS)) {
+    const r = rec(item);
+    const src = expr(r.src, "");
+    if (!src) continue;
+    const bind: Record<string, MeasureId> = {};
+    const consts: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rec(r.bind)).slice(0, 32)) {
+      if (NAME.test(k) && !UNSAFE_KEYS.has(k) && typeof v === "string" && MEASURE_IDS.has(v)) bind[k] = v as MeasureId;
+    }
+    for (const [k, v] of Object.entries(rec(r.consts)).slice(0, 32)) {
+      if (NAME.test(k) && !UNSAFE_KEYS.has(k) && finite(v)) consts[k] = v;
+    }
+    const id = typeof r.id === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(r.id) ? r.id : uid();
+    out.push({ id, src, bind, consts, theorem: r.theorem === "pythagorean" ? "pythagorean" : undefined });
+  }
+  return out;
+}
+
+function cleanSolid(raw: unknown): SolidScene {
+  const r = rec(raw);
+  const base = emptySolid();
+  const locks: SolidScene["locks"] = {};
+  for (const [k, v] of Object.entries(rec(r.locks))) if (MEASURE_IDS.has(k) && v === true) locks[k as MeasureId] = true;
+  const drivers: SolidScene["drivers"] = {};
+  for (const [k, v] of Object.entries(rec(r.drivers))) {
+    const e = expr(v, "");
+    if (MEASURE_IDS.has(k) && e) drivers[k as MeasureId] = e;
+  }
+  const slice = rec(r.slice);
+  return {
+    shape: cleanShape(r.shape),
+    height: num(r.height, 0, SPAN, 0),
+    unit: UNITS.includes(r.unit as string) ? (r.unit as string) : base.unit,
+    equations: cleanEquations(r.equations),
+    locks,
+    drivers,
+    view: VIEWS.includes(r.view as SolidTool) ? (r.view as SolidTool) : "none",
+    slice: { z: num(slice.z, 0, 1, 0.5), tilt: num(slice.tilt, 0, 85, 0), yaw: num(slice.yaw, 0, 360, 0) },
+    unfold: num(r.unfold, 0, 1, 0),
+    star: r.star === true,
+    peel: num(r.peel, 0, 1e6, 99),
+    // Smaller cubes mean more of them: keep the count sane.
+    cubeUnit: num(r.cubeUnit, 0.25, 100, 1),
+  };
+}
+
+function cleanTruss(raw: unknown, fallback: TrussScene): TrussScene {
+  const r = rec(raw);
+  if (!Array.isArray(r.nodes) || r.nodes.length > MAX_NODES) return fallback;
+  const nodes = r.nodes.map((n) => pt3(n));
+  if (!nodes.every((n) => n !== null)) return fallback;
+  const count = nodes.length;
+  const index = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < count;
+  const members: [number, number][] = [];
+  for (const m of Array.isArray(r.members) ? r.members.slice(0, MAX_MEMBERS) : []) {
+    if (Array.isArray(m) && index(m[0]) && index(m[1]) && m[0] !== m[1]) members.push([m[0], m[1]]);
+  }
+  const supports: TrussScene["supports"] = [];
+  for (const s of Array.isArray(r.supports) ? r.supports.slice(0, MAX_NODES) : []) {
+    const o = rec(s);
+    if (index(o.node) && (o.kind === "pin" || o.kind === "roller") && !supports.some((x) => x.node === o.node)) supports.push({ node: o.node, kind: o.kind });
+  }
+  const loads: TrussScene["loads"] = [];
+  for (const l of Array.isArray(r.loads) ? r.loads.slice(0, MAX_NODES) : []) {
+    const o = rec(l);
+    const force = pt3(o.force, 1e9);
+    if (index(o.node) && force && !loads.some((x) => x.node === o.node)) loads.push({ node: o.node, force, driver: expr(o.driver, "") || undefined });
+  }
+  return { space: r.space === true, nodes: nodes as [number, number, number][], members, supports, loads };
+}
+
+/**
+ * Accept a scene from storage, a link or another person. Returns a scene
+ * rebuilt from checked values, or null when the input is not a scene at all.
+ */
 export function normalizeScene(raw: unknown): Scene | null {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw as Partial<Scene>;
+  const r = rec(raw);
   if (r.v !== 1) return null;
   const base = newScene();
-  const modes: Mode[] = ["solid", "surface", "field", "matrix", "truss"];
+  const surface = rec(r.surface);
+  const field = rec(r.field);
+  const flux = rec(field.flux);
+  const matrix = rec(r.matrix);
+  const m = Array.isArray(matrix.m) && matrix.m.length === 9 && matrix.m.every((v) => finite(v) && Math.abs(v) <= 1e6) ? (matrix.m as number[]) : base.matrix.m;
+  const point = pt2(surface.point);
+  const kind = flux.kind === "none" || flux.kind === "sphere" || flux.kind === "square" ? flux.kind : base.field.flux.kind;
   return {
-    ...base,
-    ...r,
-    mode: modes.includes(r.mode as Mode) ? (r.mode as Mode) : "solid",
-    t: Number.isFinite(r.t) ? (r.t as number) : 0,
-    solid: { ...base.solid, ...(r.solid ?? {}) },
-    surface: { ...base.surface, ...(r.surface ?? {}) },
-    field: { ...base.field, ...(r.field ?? {}), flux: { ...base.field.flux, ...(r.field?.flux ?? {}) } },
-    matrix: { ...base.matrix, ...(r.matrix ?? {}) },
-    truss: { ...base.truss, ...(r.truss ?? {}) },
-  } as Scene;
+    v: 1,
+    id: typeof r.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(r.id) ? r.id : base.id,
+    title: text(r.title, 120, base.title).trim() || base.title,
+    mode: MODES.includes(r.mode as Mode) ? (r.mode as Mode) : "solid",
+    t: num(r.t, 0, 1e6, 0),
+    solid: cleanSolid(r.solid),
+    surface: {
+      expr: expr(surface.expr, base.surface.expr),
+      half: num(surface.half, 0.5, 50, base.surface.half),
+      zscale: num(surface.zscale, 1e-3, 1e3, 1),
+      rate: num(surface.rate, 1e-4, 10, base.surface.rate),
+      point,
+    },
+    field: {
+      fx: expr(field.fx, base.field.fx),
+      fy: expr(field.fy, base.field.fy),
+      fz: expr(field.fz, base.field.fz),
+      half: num(field.half, 0.5, 100, base.field.half),
+      speed: num(field.speed, 1e-3, 100, 1),
+      flux: { kind, size: num(flux.size, 0.05, 100, base.field.flux.size), center: pt3(flux.center, 1e3) ?? [0, 0, 0] },
+    },
+    matrix: { m, eigen: matrix.eigen === true },
+    truss: cleanTruss(r.truss, base.truss),
+  };
 }
