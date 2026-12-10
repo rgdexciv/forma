@@ -1,0 +1,22 @@
+[package]
+name = "forma-core"
+version = "0.1.0"
+edition = "2021"
+description = "Forma core: sketch rationalizer, half-edge solids, equation engine, field, matrix and truss solvers"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+earcutr = "0.5.0"
+glam = "0.34.3"
+nalgebra = "0.35.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+wasm-bindgen = "0.2.130"
+
+# Current Rust emits bulk-memory and friends for wasm32 by default; wasm-opt
+# must be told to accept them.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-bulk-memory-opt", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]

@@ -1,0 +1,420 @@
+[
+  {
+    "id": "volume-counting-cubes", "title": "Volume by counting cubes", "level": "school", "subject": "arithmetic",
+    "formula": "V = w × d × h",
+    "summary": "A box holds w cubes along the front, d rows deep and h layers high. Multiplying the three counts every cube once.",
+    "variables": [{"symbol": "w", "name": "width", "unit": "cm"}, {"symbol": "d", "name": "depth", "unit": "cm"}, {"symbol": "h", "name": "height", "unit": "cm"}, {"symbol": "V", "name": "volume", "unit": "cm³"}],
+    "assumptions": ["Every edge meets at a right angle.", "All three lengths use the same unit."],
+    "steps": ["Count the cubes in one row: w.", "Count the rows in one layer: d. One layer holds w × d cubes.", "Count the layers: h.", "Multiply: V = w × d × h."],
+    "keywords": ["multiply", "multiplication", "count", "cubes", "box", "capacity", "how much fits", "fill", "layers"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 4, "d": 3}, "height": 5, "view": "cubes",
+      "equations": [{"src": "V = w * d * h", "bind": {"V": "volume", "w": "width", "d": "depth", "h": "height"}}]}}
+  },
+  {
+    "id": "area-rectangle", "title": "Area of a rectangle", "level": "school", "subject": "arithmetic",
+    "formula": "A = w × d",
+    "summary": "Area counts the unit squares that cover a flat shape. A rectangle has w squares in each of d rows.",
+    "variables": [{"symbol": "w", "name": "width", "unit": "cm"}, {"symbol": "d", "name": "depth", "unit": "cm"}, {"symbol": "A", "name": "area", "unit": "cm²"}],
+    "assumptions": ["All four corners are right angles."],
+    "steps": ["Count the squares along one side: w.", "Count the rows: d.", "Multiply: A = w × d."],
+    "keywords": ["area", "squares", "floor", "tiles", "cover", "rectangle", "times"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 6, "d": 4}, "height": 1, "view": "cubes",
+      "equations": [{"src": "A = w * d", "bind": {"A": "baseArea", "w": "width", "d": "depth"}}]}}
+  },
+  {
+    "id": "perimeter-rectangle", "title": "Perimeter of a rectangle", "level": "school", "subject": "arithmetic",
+    "formula": "P = 2(w + d)",
+    "summary": "Perimeter is the distance around the edge. A rectangle has two sides of each length.",
+    "variables": [{"symbol": "w", "name": "width", "unit": "cm"}, {"symbol": "d", "name": "depth", "unit": "cm"}, {"symbol": "P", "name": "perimeter", "unit": "cm"}],
+    "assumptions": ["Opposite sides are equal."],
+    "steps": ["Add one width and one depth.", "Double it, because each appears twice."],
+    "keywords": ["perimeter", "fence", "border", "around", "edge", "add"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 5, "d": 3}, "height": 1,
+      "equations": [{"src": "P = 2 * (w + d)", "bind": {"P": "basePerimeter", "w": "width", "d": "depth"}}]}}
+  },
+  {
+    "id": "prism-volume", "title": "Volume of a prism", "level": "school", "subject": "geometry",
+    "formula": "V = B × h",
+    "summary": "Any shape pulled straight up keeps the same cross-section at every height, so its volume is base area times height.",
+    "variables": [{"symbol": "B", "name": "base area", "unit": "cm²"}, {"symbol": "h", "name": "height", "unit": "cm"}, {"symbol": "V", "name": "volume", "unit": "cm³"}],
+    "assumptions": ["The sides rise at a right angle to the base.", "The top is the same shape as the base."],
+    "steps": ["Find the area of the base, B.", "Measure the height h between the two ends.", "Multiply: V = B × h."],
+    "keywords": ["prism", "extrude", "base times height", "triangular prism", "toblerone", "tent"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "triangle", "points": [[0, 0], [4, 0], [0, 3]]}, "height": 6,
+      "equations": [{"src": "V = B * h", "bind": {"V": "volume", "B": "baseArea", "h": "height"}}]}}
+  },
+  {
+    "id": "cylinder-volume", "title": "Volume of a cylinder", "level": "school", "subject": "geometry",
+    "formula": "V = π r² h",
+    "summary": "A cylinder is a circle pulled straight up: the circle's area times the height.",
+    "variables": [{"symbol": "r", "name": "radius", "unit": "cm"}, {"symbol": "h", "name": "height", "unit": "cm"}, {"symbol": "V", "name": "volume", "unit": "cm³"}],
+    "assumptions": ["The ends are circles of the same size.", "The wall rises at a right angle to the base."],
+    "steps": ["Square the radius.", "Multiply by π to get the base area.", "Multiply by the height."],
+    "keywords": ["cylinder", "can", "tin", "pipe", "tank", "circle", "pi", "round"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "circle", "r": 2}, "height": 5,
+      "equations": [{"src": "V = pi * r^2 * h", "bind": {"V": "volume", "r": "radius", "h": "height"}}]}}
+  },
+  {
+    "id": "circle-area", "title": "Area of a circle", "level": "school", "subject": "geometry",
+    "formula": "A = π r²",
+    "summary": "The area inside a circle grows with the square of its radius.",
+    "variables": [{"symbol": "r", "name": "radius", "unit": "cm"}, {"symbol": "A", "name": "area", "unit": "cm²"}],
+    "assumptions": ["Every point on the edge is the same distance r from the centre."],
+    "steps": ["Square the radius.", "Multiply by π."],
+    "keywords": ["circle", "disc", "disk", "pizza", "round", "pi", "radius"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "circle", "r": 3}, "height": 1,
+      "equations": [{"src": "A = pi * r^2", "bind": {"A": "baseArea", "r": "radius"}}]}}
+  },
+  {
+    "id": "box-surface-area", "title": "Surface area of a box", "level": "school", "subject": "geometry",
+    "formula": "SA = 2(wd + wh + dh)",
+    "summary": "Unfold a box and you get six rectangles in three matching pairs. Their total area is the surface area.",
+    "variables": [{"symbol": "w", "name": "width", "unit": "cm"}, {"symbol": "d", "name": "depth", "unit": "cm"}, {"symbol": "h", "name": "height", "unit": "cm"}, {"symbol": "SA", "name": "surface area", "unit": "cm²"}],
+    "assumptions": ["Every face is a rectangle."],
+    "steps": ["Top and bottom: 2 × w × d.", "Front and back: 2 × w × h.", "Left and right: 2 × d × h.", "Add the three pairs."],
+    "keywords": ["surface area", "net", "unfold", "wrap", "wrapping paper", "paint", "cover", "cardboard", "material"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 4, "d": 3}, "height": 5, "view": "unfold",
+      "equations": [{"src": "SA = 2 * (w*d + w*h + d*h)", "bind": {"SA": "surfaceArea", "w": "width", "d": "depth", "h": "height"}}]}}
+  },
+  {
+    "id": "cylinder-surface-area", "title": "Surface area of a cylinder", "level": "school", "subject": "geometry",
+    "formula": "S = 2π r² + 2π r h",
+    "summary": "Unrolled, the wall of a cylinder is a rectangle as long as the circle's edge. Add the two round ends.",
+    "variables": [{"symbol": "r", "name": "radius", "unit": "cm"}, {"symbol": "h", "name": "height", "unit": "cm"}, {"symbol": "S", "name": "surface area", "unit": "cm²"}],
+    "assumptions": ["The ends are equal circles."],
+    "steps": ["Two ends: 2 × π r².", "Wall: circumference 2π r times height h.", "Add them."],
+    "keywords": ["cylinder", "label", "can", "net", "unroll", "unfold", "surface area", "tin"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "circle", "r": 2}, "height": 5, "view": "unfold",
+      "equations": [{"src": "S = 2 * pi * r^2 + 2 * pi * r * h", "bind": {"S": "surfaceArea", "r": "radius", "h": "height"}}]}}
+  },
+  {
+    "id": "pythagorean-theorem", "title": "Pythagorean theorem", "level": "school", "subject": "geometry",
+    "formula": "a² + b² = c²",
+    "summary": "In a right triangle, the squares on the two short sides add up to the square on the long side.",
+    "variables": [{"symbol": "a", "name": "first leg", "unit": "cm"}, {"symbol": "b", "name": "second leg", "unit": "cm"}, {"symbol": "c", "name": "hypotenuse", "unit": "cm"}],
+    "assumptions": ["The angle between a and b is exactly 90°."],
+    "steps": ["Square each leg.", "Add the squares.", "Take the square root to get c."],
+    "keywords": ["pythagoras", "right triangle", "hypotenuse", "diagonal", "ladder", "distance", "3 4 5"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "triangle", "points": [[0, 0], [4, 0], [0, 3]]}, "height": 1,
+      "equations": [{"src": "a^2 + b^2 = c^2", "bind": {"a": "sideA", "b": "sideB", "c": "sideC"}, "theorem": "pythagorean"}]}}
+  },
+  {
+    "id": "regular-polygon-area", "title": "Area of a regular polygon", "level": "school", "subject": "geometry",
+    "formula": "A = ½ n r² sin(2π / n)",
+    "summary": "Cut a regular polygon into n equal triangles from the centre. Each has two sides r and angle 2π/n between them.",
+    "variables": [{"symbol": "n", "name": "number of sides", "unit": ""}, {"symbol": "r", "name": "corner radius", "unit": "cm"}, {"symbol": "A", "name": "area", "unit": "cm²"}],
+    "assumptions": ["All sides and all angles are equal."],
+    "steps": ["One slice has area ½ r² sin(2π / n).", "There are n slices.", "Multiply."],
+    "keywords": ["hexagon", "pentagon", "octagon", "polygon", "honeycomb", "regular"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "regular", "r": 3, "sides": 6}, "height": 2,
+      "equations": [{"src": "A = 0.5 * n * r^2 * sin(2 * pi / n)", "bind": {"A": "baseArea", "n": "sides", "r": "radius"}}]}}
+  },
+  {
+    "id": "cross-sections", "title": "Cross-sections of a solid", "level": "school", "subject": "geometry",
+    "formula": "A = w × d (level cut of a box)",
+    "summary": "Slice a solid with a flat plane and the cut face is a 2D shape. Tilt the plane and the shape changes.",
+    "variables": [{"symbol": "A", "name": "cut area", "unit": "cm²"}, {"symbol": "P", "name": "cut perimeter", "unit": "cm"}],
+    "assumptions": ["The cutting plane is flat."],
+    "steps": ["Place the plane level: the cut matches the base.", "Tilt it: one side of the cut stretches.", "Cut a corner: the shape becomes a triangle, then a hexagon."],
+    "keywords": ["slice", "cut", "section", "plane", "cross section", "loaf", "saw"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 4, "d": 4}, "height": 4, "view": "slice",
+      "equations": [{"src": "V = w * d * h", "bind": {"V": "volume", "w": "width", "d": "depth", "h": "height"}}]}}
+  },
+  {
+    "id": "euler-polyhedron", "title": "Euler's polyhedron formula", "level": "college", "subject": "geometry",
+    "formula": "v − e + f = 2",
+    "summary": "Count corners, edges and faces of any solid without holes. Corners minus edges plus faces is always two.",
+    "variables": [{"symbol": "v", "name": "corners", "unit": ""}, {"symbol": "e", "name": "edges", "unit": ""}, {"symbol": "f", "name": "faces", "unit": ""}],
+    "assumptions": ["The solid has no holes through it.", "Every face is flat."],
+    "steps": ["Count the corners.", "Count the edges.", "Count the faces.", "Compute v − e + f."],
+    "keywords": ["euler", "vertices", "edges", "faces", "polyhedron", "topology", "count"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "regular", "r": 3, "sides": 5}, "height": 4,
+      "equations": [{"src": "v - e + f = 2", "bind": {"v": "vertices", "e": "edges", "f": "faces"}}]}}
+  },
+  {
+    "id": "law-of-cosines", "title": "Law of cosines", "level": "school", "subject": "trigonometry",
+    "formula": "c² = a² + b² − 2ab cos(C)",
+    "summary": "The Pythagorean theorem with a correction for any angle. When C is 90° the correction vanishes.",
+    "variables": [{"symbol": "a", "name": "side", "unit": "cm"}, {"symbol": "b", "name": "side", "unit": "cm"}, {"symbol": "C", "name": "angle between a and b", "unit": "rad"}, {"symbol": "c", "name": "side opposite C", "unit": "cm"}],
+    "assumptions": ["C is the angle between sides a and b."],
+    "steps": ["Square a and b and add.", "Subtract 2ab cos(C).", "Take the square root."],
+    "keywords": ["cosine rule", "triangle", "any angle", "oblique", "third side", "trig"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "triangle", "points": [[0, 0], [5, 0], [1.5, 3]]}, "height": 1,
+      "equations": [{"src": "c^2 = a^2 + b^2 - 2*a*b*cos(C)", "bind": {"a": "sideA", "b": "sideB", "c": "sideC", "C": "angleC"}}]}}
+  },
+  {
+    "id": "sine-ratio", "title": "Sine in a right triangle", "level": "school", "subject": "trigonometry",
+    "formula": "sin(A) = a / c",
+    "summary": "For a fixed angle, the side across from it is always the same fraction of the longest side.",
+    "variables": [{"symbol": "A", "name": "angle", "unit": "rad"}, {"symbol": "a", "name": "side opposite A", "unit": "cm"}, {"symbol": "c", "name": "hypotenuse", "unit": "cm"}],
+    "assumptions": ["The triangle has a right angle.", "c is the side opposite the right angle."],
+    "steps": ["Find the side across from the angle.", "Divide it by the hypotenuse."],
+    "keywords": ["sine", "sin", "soh cah toa", "ramp", "slope", "opposite", "hypotenuse", "trig ratio"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "triangle", "points": [[0, 0], [4, 0], [0, 3]]}, "height": 1,
+      "equations": [{"src": "sin(A) = a / c", "bind": {"A": "angleA", "a": "sideA", "c": "sideC"}, "theorem": "pythagorean"}]}}
+  },
+  {
+    "id": "triangle-area-sas", "title": "Triangle area from two sides and an angle", "level": "school", "subject": "trigonometry",
+    "formula": "T = ½ a b sin(C)",
+    "summary": "Half the product of two sides, scaled by the sine of the angle between them.",
+    "variables": [{"symbol": "a", "name": "side", "unit": "cm"}, {"symbol": "b", "name": "side", "unit": "cm"}, {"symbol": "C", "name": "angle between them", "unit": "rad"}, {"symbol": "T", "name": "area", "unit": "cm²"}],
+    "assumptions": ["C is the angle between a and b."],
+    "steps": ["Multiply the two sides.", "Multiply by sin(C).", "Halve it."],
+    "keywords": ["triangle", "area", "sine", "two sides", "included angle"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "triangle", "points": [[0, 0], [5, 0], [2, 3]]}, "height": 1,
+      "equations": [{"src": "T = 0.5 * a * b * sin(C)", "bind": {"T": "baseArea", "a": "sideA", "b": "sideB", "C": "angleC"}}]}}
+  },
+  {
+    "id": "sine-motion", "title": "Sine as motion in time", "level": "school", "subject": "trigonometry",
+    "formula": "h(t) = 4 + 2 sin(t)",
+    "summary": "Let time drive a length through a sine and it rises and falls smoothly, repeating every 2π.",
+    "variables": [{"symbol": "t", "name": "time", "unit": "s"}, {"symbol": "h", "name": "height", "unit": "cm"}, {"symbol": "V", "name": "volume", "unit": "cm³"}],
+    "assumptions": ["t is in radians per second of scrubbing."],
+    "steps": ["Scrub the timeline.", "Watch h trace 4 ± 2.", "V follows, because V depends on h."],
+    "keywords": ["oscillation", "wave", "period", "piston", "time", "animation", "scrub"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 3, "d": 3}, "height": 4, "drivers": {"height": "4 + 2 * sin(t)"},
+      "equations": [{"src": "V = w * d * h", "bind": {"V": "volume", "w": "width", "d": "depth", "h": "height"}}]}}
+  },
+  {
+    "id": "least-material-box", "title": "Least material for a fixed volume", "level": "college", "subject": "calculus",
+    "formula": "SA(x) = 2x² + 4V / x,  SA′(x) = 0 at x = ∛V",
+    "summary": "Hold the volume of a square-based box fixed and vary the base. Surface area has one minimum: the cube.",
+    "variables": [{"symbol": "x", "name": "base side", "unit": "cm"}, {"symbol": "V", "name": "fixed volume", "unit": "cm³"}, {"symbol": "SA", "name": "surface area", "unit": "cm²"}],
+    "assumptions": ["The base is square.", "The volume does not change."],
+    "steps": ["Height follows from volume: h = V / x².", "Substitute into SA = 2x² + 4xh.", "Differentiate: SA′ = 4x − 4V / x².", "Set to zero: x = ∛V, so h = x."],
+    "keywords": ["optimisation", "optimization", "minimum", "derivative", "least", "packaging", "cheapest", "less material"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "rectangle", "w": 2, "d": 2}, "height": 15, "view": "optimize",
+      "equations": [{"src": "V = w * d * h", "bind": {"V": "volume", "w": "width", "d": "depth", "h": "height"}}, {"src": "SA = 2 * (w*d + w*h + d*h)", "bind": {"SA": "surfaceArea", "w": "width", "d": "depth", "h": "height"}}]}}
+  },
+  {
+    "id": "volume-by-slices", "title": "Volume as a stack of slices", "level": "college", "subject": "calculus",
+    "formula": "V = ∫ A(z) dz",
+    "summary": "Add the areas of thin level slices from bottom to top. For a prism every slice is the same, so the integral is A × h.",
+    "variables": [{"symbol": "A(z)", "name": "slice area at height z", "unit": "cm²"}, {"symbol": "V", "name": "volume", "unit": "cm³"}],
+    "assumptions": ["Slices are taken at a right angle to the z axis."],
+    "steps": ["Slice level at height z and read the area.", "Move the slice: for a cylinder the area stays π r².", "Integrate from 0 to h: V = π r² h."],
+    "keywords": ["integral", "integration", "slices", "cavalieri", "disks", "stack"],
+    "model": {"mode": "solid", "params": {"shape": {"kind": "circle", "r": 2}, "height": 5, "view": "slice",
+      "equations": [{"src": "V = pi * r^2 * h", "bind": {"V": "volume", "r": "radius", "h": "height"}}]}}
+  },
+  {
+    "id": "gradient-descent-bowl", "title": "Gradient descent on a bowl", "level": "college", "subject": "calculus",
+    "formula": "p ← p − η ∇f(p)",
+    "summary": "Step against the gradient and the height can only fall. On a bowl every start rolls to the same lowest point.",
+    "variables": [{"symbol": "p", "name": "current point", "unit": ""}, {"symbol": "η", "name": "step size", "unit": ""}, {"symbol": "∇f", "name": "gradient", "unit": ""}],
+    "assumptions": ["f is smooth.", "The step size is small enough not to overshoot."],
+    "steps": ["Drop a point on the surface.", "Compute the slope in x and in y.", "Move a short way downhill.", "Repeat until the slope is zero."],
+    "keywords": ["gradient", "descent", "minimum", "machine learning", "optimisation", "downhill", "learning rate"],
+    "model": {"mode": "surface", "params": {"expr": "0.3 * (x^2 + 2 * y^2)", "half": 4, "rate": 0.15, "start": [-3, 2.5]}}
+  },
+  {
+    "id": "saddle-point", "title": "Saddle point", "level": "college", "subject": "calculus",
+    "formula": "f(x, y) = x² − y²",
+    "summary": "The slope is zero at the centre, yet it is a minimum along x and a maximum along y. Descent slips off sideways.",
+    "variables": [{"symbol": "∇f", "name": "gradient", "unit": ""}],
+    "assumptions": ["Both partial derivatives exist."],
+    "steps": ["At the origin both partial derivatives are zero.", "Along x the surface curves up.", "Along y it curves down.", "So the point is neither a minimum nor a maximum."],
+    "keywords": ["saddle", "critical point", "hessian", "pringle", "pass"],
+    "model": {"mode": "surface", "params": {"expr": "0.3 * (x^2 - y^2)", "half": 4, "rate": 0.15, "start": [3, 0.2]}}
+  },
+  {
+    "id": "gradient-steepest", "title": "Gradient: the steepest direction", "level": "college", "subject": "calculus",
+    "formula": "∇f = (∂f/∂x, ∂f/∂y)",
+    "summary": "The gradient points straight uphill and its length is the slope. Flat spots have zero gradient.",
+    "variables": [{"symbol": "∂f/∂x", "name": "slope along x", "unit": ""}, {"symbol": "∂f/∂y", "name": "slope along y", "unit": ""}],
+    "assumptions": ["f is differentiable."],
+    "steps": ["Hold y still and measure the slope along x.", "Hold x still and measure the slope along y.", "Pair them into one arrow."],
+    "keywords": ["partial derivative", "slope", "hills", "contour", "steepest ascent", "multivariable"],
+    "model": {"mode": "surface", "params": {"expr": "sin(x) * cos(y)", "half": 4, "rate": 0.3, "start": [0.6, 0.4]}}
+  },
+  {
+    "id": "divergence-theorem", "title": "Divergence theorem", "level": "college", "subject": "calculus",
+    "formula": "∯ F · n dS = ∭ ∇ · F dV",
+    "summary": "The flow out through a closed surface equals the total of the sources inside it.",
+    "variables": [{"symbol": "F", "name": "vector field", "unit": ""}, {"symbol": "n", "name": "outward normal", "unit": ""}, {"symbol": "∇ · F", "name": "divergence", "unit": ""}],
+    "assumptions": ["The surface is closed.", "F is smooth inside it."],
+    "steps": ["F = (x, y, z) has divergence 3 everywhere.", "A sphere of radius R holds volume 4/3 π R³.", "So the flux is 3 × 4/3 π R³ = 4π R³.", "Resize the sphere and compare with the measured flux."],
+    "keywords": ["flux", "gauss", "source", "sink", "divergence", "outflow", "surface integral"],
+    "model": {"mode": "field", "params": {"fx": "x", "fy": "y", "fz": "z", "half": 3, "flux": {"kind": "sphere", "size": 1.5}}}
+  },
+  {
+    "id": "curl-rotation", "title": "Curl of a rotating flow", "level": "college", "subject": "calculus",
+    "formula": "∇ × (−y, x, 0) = (0, 0, 2)",
+    "summary": "Curl measures how much a flow spins around a point. A rigid rotation has the same curl everywhere.",
+    "variables": [{"symbol": "∇ × F", "name": "curl", "unit": ""}],
+    "assumptions": ["F is differentiable."],
+    "steps": ["Particles circle the z axis.", "∂Fy/∂x = 1 and ∂Fx/∂y = −1.", "Curl z-component: 1 − (−1) = 2.", "Flux through any closed surface is zero: nothing is created."],
+    "keywords": ["curl", "vortex", "rotation", "whirlpool", "spin", "circulation"],
+    "model": {"mode": "field", "params": {"fx": "-y", "fy": "x", "fz": "0", "half": 3, "flux": {"kind": "sphere", "size": 1.5}}}
+  },
+  {
+    "id": "matrix-scaling", "title": "A matrix stretches space", "level": "college", "subject": "linear algebra",
+    "formula": "x ↦ A x",
+    "summary": "A diagonal matrix stretches each axis by its own factor. Every point moves, but the axes keep their direction.",
+    "variables": [{"symbol": "A", "name": "3 × 3 matrix", "unit": ""}, {"symbol": "x", "name": "point", "unit": ""}],
+    "assumptions": ["The map is linear: the origin stays put and grid lines stay straight."],
+    "steps": ["Each column of A is where one axis arrow lands.", "Column one: x axis doubles.", "Column three: z axis halves."],
+    "keywords": ["transformation", "scale", "stretch", "linear map", "matrix"],
+    "model": {"mode": "matrix", "params": {"m": [2, 0, 0, 0, 1, 0, 0, 0, 0.5]}}
+  },
+  {
+    "id": "matrix-shear", "title": "Shear", "level": "college", "subject": "linear algebra",
+    "formula": "A = [[1, 1, 0], [0, 1, 0], [0, 0, 1]]",
+    "summary": "A shear slides each layer sideways in proportion to its height. Volume is unchanged: the determinant is 1.",
+    "variables": [{"symbol": "det A", "name": "volume scale", "unit": ""}],
+    "assumptions": ["The map is linear."],
+    "steps": ["The x axis stays where it is.", "The y axis leans toward x.", "Only directions along x keep pointing the same way: one eigenvector direction in that plane."],
+    "keywords": ["shear", "skew", "slant", "defective", "parallelogram"],
+    "model": {"mode": "matrix", "params": {"m": [1, 1, 0, 0, 1, 0, 0, 0, 1]}}
+  },
+  {
+    "id": "eigenvectors", "title": "Eigenvectors and eigenvalues", "level": "college", "subject": "linear algebra",
+    "formula": "A v = λ v",
+    "summary": "Most arrows turn when a matrix acts. An eigenvector keeps its direction and only grows or shrinks by λ.",
+    "variables": [{"symbol": "v", "name": "eigenvector", "unit": ""}, {"symbol": "λ", "name": "eigenvalue", "unit": ""}],
+    "assumptions": ["v is not the zero vector."],
+    "steps": ["Solve det(A − λI) = 0 for λ.", "For each λ solve (A − λI) v = 0.", "Here λ = 3 along (1, 1, 0) and λ = 1 across it."],
+    "keywords": ["eigen", "eigenvalue", "eigenvector", "invariant", "principal axis", "characteristic"],
+    "model": {"mode": "matrix", "params": {"m": [2, 1, 0, 1, 2, 0, 0, 0, 1], "eigen": true}}
+  },
+  {
+    "id": "rotation-matrix", "title": "Rotation matrix", "level": "college", "subject": "linear algebra",
+    "formula": "R = [[cos θ, −sin θ, 0], [sin θ, cos θ, 0], [0, 0, 1]]",
+    "summary": "A rotation turns every arrow except those on its axis. The other two eigenvalues are complex: no real direction survives.",
+    "variables": [{"symbol": "θ", "name": "angle of turn", "unit": "rad"}],
+    "assumptions": ["Lengths and angles are preserved."],
+    "steps": ["Columns stay unit length and at right angles.", "det R = 1.", "Eigenvalues: 1 and cos θ ± i sin θ."],
+    "keywords": ["rotation", "rotate", "turn", "orthogonal", "complex eigenvalues", "spin"],
+    "model": {"mode": "matrix", "params": {"m": [0.7071, -0.7071, 0, 0.7071, 0.7071, 0, 0, 0, 1], "eigen": true}}
+  },
+  {
+    "id": "determinant-volume", "title": "Determinant as volume scale", "level": "college", "subject": "linear algebra",
+    "formula": "volume after = |det A| × volume before",
+    "summary": "Whatever shape goes in, a matrix multiplies its volume by the same number: the determinant.",
+    "variables": [{"symbol": "det A", "name": "determinant", "unit": ""}],
+    "assumptions": ["The map is linear."],
+    "steps": ["The unit cube has volume 1.", "After the map its volume is |det A|.", "A negative determinant also flips the shape inside out."],
+    "keywords": ["determinant", "volume", "scale factor", "area scale", "orientation"],
+    "model": {"mode": "matrix", "params": {"m": [1.5, 0.5, 0, 0, 1, 0, 0, 0, 2]}}
+  },
+  {
+    "id": "projection-singular", "title": "Projection onto a plane", "level": "college", "subject": "linear algebra",
+    "formula": "A = [[1, 0, 0], [0, 1, 0], [0, 0, 0]]",
+    "summary": "A projection flattens space onto a plane. Volume drops to zero, so the matrix cannot be undone.",
+    "variables": [{"symbol": "det A", "name": "determinant", "unit": ""}],
+    "assumptions": ["The map is linear."],
+    "steps": ["Every point loses its z coordinate.", "det A = 0.", "Eigenvalue 0 points along the lost direction."],
+    "keywords": ["projection", "singular", "flatten", "shadow", "rank", "null space", "not invertible"],
+    "model": {"mode": "matrix", "params": {"m": [1, 0, 0, 0, 1, 0, 0, 0, 0], "eigen": true}}
+  },
+  {
+    "id": "harmonic-oscillator", "title": "Harmonic oscillator phase portrait", "level": "college", "subject": "differential equations",
+    "formula": "x′ = y,  y′ = −x",
+    "summary": "Plot position against velocity for a mass on a spring. Every solution circles the origin forever.",
+    "variables": [{"symbol": "x", "name": "position", "unit": ""}, {"symbol": "y", "name": "velocity", "unit": ""}],
+    "assumptions": ["No friction.", "The spring force is proportional to the stretch."],
+    "steps": ["Velocity changes position: x′ = y.", "The spring pulls back: y′ = −x.", "Energy x² + y² stays constant, so paths are circles."],
+    "keywords": ["spring", "pendulum", "ode", "phase plane", "oscillation", "simple harmonic"],
+    "model": {"mode": "field", "params": {"fx": "y", "fy": "-x", "fz": "0", "half": 3}}
+  },
+  {
+    "id": "damped-oscillator", "title": "Damped oscillator", "level": "college", "subject": "differential equations",
+    "formula": "x′ = y,  y′ = −x − 0.3y",
+    "summary": "Add friction and each loop comes back smaller. Every path spirals into rest at the origin.",
+    "variables": [{"symbol": "x", "name": "position", "unit": ""}, {"symbol": "y", "name": "velocity", "unit": ""}],
+    "assumptions": ["Friction is proportional to velocity."],
+    "steps": ["Friction removes energy at every step.", "The divergence is −0.3: the flow shrinks areas.", "The origin is a stable spiral."],
+    "keywords": ["damping", "friction", "spiral", "decay", "ode", "stable"],
+    "model": {"mode": "field", "params": {"fx": "y", "fy": "-x - 0.3 * y", "fz": "-0.3 * z", "half": 3}}
+  },
+  {
+    "id": "exponential-decay", "title": "Exponential decay", "level": "college", "subject": "differential equations",
+    "formula": "x′ = −x  ⇒  x(t) = x₀ e^(−t)",
+    "summary": "When the rate of change is proportional to what is left, the amount halves in equal times.",
+    "variables": [{"symbol": "x₀", "name": "starting amount", "unit": ""}, {"symbol": "t", "name": "time", "unit": "s"}],
+    "assumptions": ["The rate constant does not change."],
+    "steps": ["Separate: dx / x = −dt.", "Integrate: ln x = −t + c.", "Exponentiate: x = x₀ e^(−t)."],
+    "keywords": ["decay", "half life", "cooling", "sink", "exponential", "radioactive"],
+    "model": {"mode": "field", "params": {"fx": "-x", "fy": "-y", "fz": "-z", "half": 3, "flux": {"kind": "sphere", "size": 1.5}}}
+  },
+  {
+    "id": "lorenz-system", "title": "Lorenz system", "level": "pro", "subject": "differential equations",
+    "formula": "x′ = 10(y − x),  y′ = x(28 − z) − y,  z′ = xy − 8z/3",
+    "summary": "Three simple equations whose paths never repeat. Two starts that are almost equal end up far apart.",
+    "variables": [{"symbol": "x, y, z", "name": "state", "unit": ""}],
+    "assumptions": ["Parameters are the classic 10, 28 and 8/3."],
+    "steps": ["The model is shown shifted down by 25 so the attractor sits in the box.", "Particles collect on two lobes.", "Neighbouring particles separate: sensitive dependence."],
+    "keywords": ["chaos", "butterfly", "attractor", "weather", "strange attractor", "nonlinear"],
+    "model": {"mode": "field", "params": {"fx": "10 * (y - x)", "fy": "x * (28 - (z + 25)) - y", "fz": "x * y - 8 / 3 * (z + 25)", "half": 30, "speed": 0.12}}
+  },
+  {
+    "id": "normal-density", "title": "Bell surface of two independent measurements", "level": "college", "subject": "probability and statistics",
+    "formula": "f(x, y) = e^(−(x² + y²)/2) / 2π",
+    "summary": "The standard normal density in two variables. The volume under the whole surface is 1.",
+    "variables": [{"symbol": "x, y", "name": "standardised measurements", "unit": ""}, {"symbol": "f", "name": "density", "unit": ""}],
+    "assumptions": ["x and y are independent.", "Each has mean 0 and standard deviation 1."],
+    "steps": ["Each variable alone follows the bell curve.", "Independent densities multiply.", "The peak is 1 / 2π ≈ 0.159 at the centre."],
+    "keywords": ["normal", "gaussian", "bell curve", "density", "distribution", "probability"],
+    "model": {"mode": "surface", "params": {"expr": "exp(-(x^2 + y^2) / 2) / (2 * pi)", "half": 3.5, "zscale": 14, "rate": 2, "start": [1.5, 1]}}
+  },
+  {
+    "id": "correlated-normal", "title": "Correlated measurements", "level": "college", "subject": "probability and statistics",
+    "formula": "f(x, y) with correlation ρ = 0.7",
+    "summary": "When two measurements tend to rise together, the bell stretches along the diagonal.",
+    "variables": [{"symbol": "ρ", "name": "correlation", "unit": ""}],
+    "assumptions": ["Both variables are standardised.", "Their joint distribution is normal."],
+    "steps": ["ρ = 0 gives a round bell.", "ρ = 0.7 squeezes it toward the line y = x.", "Slices at fixed x are still bell curves, shifted by ρx."],
+    "keywords": ["correlation", "covariance", "bivariate", "scatter", "regression", "ellipse"],
+    "model": {"mode": "surface", "params": {"expr": "exp(-(x^2 - 1.4 * x * y + y^2) / 1.02) / (2 * pi * sqrt(0.51))", "half": 3.5, "zscale": 12, "rate": 2, "start": [2, -1]}}
+  },
+  {
+    "id": "least-squares", "title": "Least squares as a bowl", "level": "college", "subject": "probability and statistics",
+    "formula": "L(m, b) = Σ (yᵢ − (m xᵢ + b))²",
+    "summary": "Each choice of slope m and intercept b has a total squared error. The best-fit line sits at the bottom of that surface.",
+    "variables": [{"symbol": "m", "name": "slope (x axis)", "unit": ""}, {"symbol": "b", "name": "intercept (y axis)", "unit": ""}, {"symbol": "L", "name": "total squared error", "unit": ""}],
+    "assumptions": ["Errors are measured vertically.", "The data are (−1, −1), (0, 0.5), (1, 1)."],
+    "steps": ["Write the error for each point.", "Square and add.", "Descend to the minimum: m = 1, b = 1/6."],
+    "keywords": ["regression", "line of best fit", "least squares", "loss", "fit", "error", "machine learning"],
+    "model": {"mode": "surface", "params": {"expr": "(-1 - (-x + y))^2 + (0.5 - y)^2 + (1 - (x + y))^2", "half": 3, "zscale": 0.25, "rate": 0.1, "start": [-2, 2]}}
+  },
+  {
+    "id": "truss-method-of-joints", "title": "Triangle truss: method of joints", "level": "pro", "subject": "engineering mechanics",
+    "formula": "ΣFx = 0,  ΣFz = 0 at every joint",
+    "summary": "A load on the apex pushes down both rafters and pulls the tie apart. Lower the apex and the rafter force climbs.",
+    "variables": [{"symbol": "F", "name": "applied load", "unit": "kN"}, {"symbol": "N", "name": "member axial force", "unit": "kN"}, {"symbol": "R", "name": "support reaction", "unit": "kN"}],
+    "assumptions": ["Members are pinned at their ends and carry axial force only.", "Loads act at joints.", "One pinned and one roller support."],
+    "steps": ["Reactions: each support carries half the load.", "At the apex, the rafters' vertical parts balance the load.", "At a foot, the tie balances the rafter's horizontal part."],
+    "keywords": ["truss", "statics", "roof", "rafter", "tension", "compression", "joint", "structure"],
+    "model": {"mode": "truss", "params": {"preset": "triangle"}}
+  },
+  {
+    "id": "warren-bridge", "title": "Warren bridge truss", "level": "pro", "subject": "engineering mechanics",
+    "formula": "N_chord ≈ M / depth",
+    "summary": "Top chords squeeze, bottom chords stretch, and the diagonals carry the shear between them.",
+    "variables": [{"symbol": "M", "name": "bending moment", "unit": "kN·m"}, {"symbol": "N", "name": "chord force", "unit": "kN"}],
+    "assumptions": ["Pinned joints.", "Loads act at the bottom joints."],
+    "steps": ["Treat the truss as a beam and find the bending moment.", "Chord force is the moment divided by the truss depth.", "Diagonals alternate tension and compression."],
+    "keywords": ["bridge", "warren", "chord", "diagonal", "span", "girder", "structure"],
+    "model": {"mode": "truss", "params": {"preset": "warren"}}
+  },
+  {
+    "id": "space-tripod", "title": "Space truss tripod", "level": "pro", "subject": "engineering mechanics",
+    "formula": "N = F / (3 cos α)",
+    "summary": "Three legs share a load equally. The flatter the legs, the harder each one is squeezed.",
+    "variables": [{"symbol": "F", "name": "load", "unit": "kN"}, {"symbol": "α", "name": "leg angle from vertical", "unit": "rad"}, {"symbol": "N", "name": "leg force", "unit": "kN"}],
+    "assumptions": ["The three legs are equal and evenly spaced.", "The load is vertical through the apex."],
+    "steps": ["By symmetry every leg carries the same force.", "Vertical parts add to the load: 3 N cos α = F.", "Solve for N."],
+    "keywords": ["3d truss", "tripod", "space frame", "tower", "legs", "structure"],
+    "model": {"mode": "truss", "params": {"preset": "tripod"}}
+  },
+  {
+    "id": "axial-stress", "title": "Axial stress in a hanger", "level": "pro", "subject": "engineering mechanics",
+    "formula": "σ = N / A,  δ = N L / (E A)",
+    "summary": "A bar pulled along its length carries the same force through every cross-section and stretches in proportion.",
+    "variables": [{"symbol": "N", "name": "axial force", "unit": "kN"}, {"symbol": "A", "name": "cross-section area", "unit": "m²"}, {"symbol": "σ", "name": "stress", "unit": "kN/m²"}, {"symbol": "δ", "name": "stretch", "unit": "m"}],
+    "assumptions": ["The bar is straight and the load acts along it.", "The material stays elastic."],
+    "steps": ["Cut the bar anywhere: the cut carries N.", "Divide by the area for stress.", "Stretch grows with length and shrinks with stiffness E A."],
+    "keywords": ["stress", "strain", "hooke", "rod", "cable", "tension", "elastic", "hanger"],
+    "model": {"mode": "truss", "params": {"preset": "hanger"}}
+  }
+]
