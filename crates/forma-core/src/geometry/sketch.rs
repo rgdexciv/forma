@@ -48,6 +48,9 @@ pub struct Rationalized {
 }
 
 pub const CIRCLE_SEGMENTS: usize = 64;
+/// Hard ceilings on shapes that arrive as data, so a hostile description cannot ask for unbounded memory.
+pub const MAX_SIDES: u32 = 256;
+pub const MAX_POINTS: usize = 4096;
 
 // ------------------------------------------------------------ utilities --
 
@@ -264,10 +267,10 @@ pub fn profile_of(shape: &Shape) -> Vec<DVec2> {
         Shape::Rectangle { cx, cy, w, d, angle } => rect_profile(*cx, *cy, *w, *d, *angle),
         Shape::Circle { cx, cy, r } => circle_profile(*cx, *cy, *r),
         Shape::Triangle { points, .. } => points.iter().map(|p| DVec2::new(p[0], p[1])).collect(),
-        Shape::Regular { cx, cy, r, sides, rotation } => regular_profile(*cx, *cy, *r, *sides, *rotation),
-        Shape::Polygon { points } => points.iter().map(|p| DVec2::new(p[0], p[1])).collect(),
+        Shape::Regular { cx, cy, r, sides, rotation } => regular_profile(*cx, *cy, *r, (*sides).clamp(3, MAX_SIDES), *rotation),
+        Shape::Polygon { points } => points.iter().take(MAX_POINTS).map(|p| DVec2::new(p[0], p[1])).collect(),
         Shape::Spline { points, closed: true } => {
-            let ctrl: Vec<DVec2> = points.iter().map(|p| DVec2::new(p[0], p[1])).collect();
+            let ctrl: Vec<DVec2> = points.iter().take(MAX_POINTS / 8).map(|p| DVec2::new(p[0], p[1])).collect();
             catmull_rom(&ctrl, 8, true)
         }
         Shape::Spline { closed: false, .. } | Shape::Line { .. } => Vec::new(),
@@ -720,6 +723,16 @@ mod tests {
         let r = rationalize(&wave, SnapOptions::default()).unwrap();
         assert!(matches!(r.shape, Shape::Spline { closed: false, .. }));
         assert!(r.profile.is_empty());
+    }
+
+    #[test]
+    fn hostile_shape_descriptions_are_bounded() {
+        let huge = Shape::Regular { cx: 0.0, cy: 0.0, r: 1.0, sides: u32::MAX, rotation: 0.0 };
+        assert_eq!(profile_of(&huge).len(), MAX_SIDES as usize);
+        let none = Shape::Regular { cx: 0.0, cy: 0.0, r: 1.0, sides: 0, rotation: 0.0 };
+        assert_eq!(profile_of(&none).len(), 3);
+        let many = Shape::Polygon { points: (0..20_000).map(|i| [(i as f64).cos(), (i as f64).sin()]).collect() };
+        assert!(profile_of(&many).len() <= MAX_POINTS);
     }
 
     #[test]
