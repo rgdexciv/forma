@@ -1,0 +1,533 @@
+@import "tailwindcss";
+
+/*
+  Forma: a drafting instrument.
+  The canvas is the paper. Chrome floats above it, translucent, and stays quiet.
+  Amber marks what the hand is on. Blue pulls, red pushes.
+*/
+
+:root {
+  --paper: #f8fafc;
+  --paper-2: #eef2f7;
+  --ink: #0f172a;
+  --ink-2: #475569;
+  --ink-3: #7b8799;
+  --rule: rgba(15, 23, 42, 0.1);
+  --rule-strong: rgba(15, 23, 42, 0.2);
+  --panel: rgba(255, 255, 255, 0.74);
+  --panel-raised: #ffffff;
+  --well: rgba(15, 23, 42, 0.045);
+  --amber: #f59e0b;
+  --amber-ink: #9a5206;
+  --amber-wash: rgba(245, 158, 11, 0.16);
+  --tension: #2563eb;
+  --compression: #dc2626;
+  --glass: #6f97c4;
+  --focus: #1d4ed8;
+  --elev: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.04), 0 6px 16px rgba(15, 23, 42, 0.07),
+    0 18px 44px rgba(15, 23, 42, 0.08);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --paper: #0b0f19;
+  --paper-2: #111726;
+  --ink: #e8ecf4;
+  --ink-2: #a7b0c2;
+  --ink-3: #74809a;
+  --rule: rgba(232, 236, 244, 0.1);
+  --rule-strong: rgba(232, 236, 244, 0.22);
+  --panel: rgba(17, 23, 37, 0.74);
+  --panel-raised: #151c2c;
+  --well: rgba(232, 236, 244, 0.06);
+  --amber: #f59e0b;
+  --amber-ink: #fbbf24;
+  --amber-wash: rgba(245, 158, 11, 0.18);
+  --tension: #60a5fa;
+  --compression: #f87171;
+  --glass: #8db3e6;
+  --focus: #93c5fd;
+  --elev: 0 0 0 1px rgba(232, 236, 244, 0.08), 0 8px 24px rgba(0, 0, 0, 0.45), 0 24px 60px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-2: var(--paper-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-panel: var(--panel);
+  --color-raised: var(--panel-raised);
+  --color-well: var(--well);
+  --color-amber: var(--amber);
+  --color-amber-ink: var(--amber-ink);
+  --color-amber-wash: var(--amber-wash);
+  --color-tension: var(--tension);
+  --color-compression: var(--compression);
+  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
+  --font-math: var(--font-stix), "STIX Two Text", "Cambria Math", "Times New Roman", serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Presentation mode: everything a projector's width away. */
+:root[data-present="true"] body {
+  font-size: 18px;
+}
+:root[data-present="true"] {
+  --ink-2: var(--ink);
+  --rule: var(--rule-strong);
+}
+
+::selection {
+  background: var(--amber-wash);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* ------------------------------------------------------------ surfaces */
+
+.panel {
+  background: var(--panel);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid transparent;
+  box-shadow: var(--elev);
+  border-radius: 14px;
+}
+
+.scroll-y {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+
+/* ------------------------------------------------------------- controls */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  min-height: 2.3em;
+  padding: 0 0.85em;
+  border-radius: 9px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--well);
+  transition: background-color 150ms ease, color 150ms ease, scale 150ms ease-out;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn:not(:disabled):active {
+  scale: 0.96;
+}
+.btn-quiet {
+  background: transparent;
+}
+.btn-primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+.btn-amber {
+  background: var(--amber);
+  color: #1c1203;
+}
+@media (hover: hover) {
+  .btn:not(:disabled):hover {
+    background: color-mix(in oklab, var(--ink) 10%, transparent);
+  }
+  .btn-primary:not(:disabled):hover {
+    background: color-mix(in oklab, var(--ink) 86%, var(--paper));
+  }
+  .btn-amber:not(:disabled):hover {
+    background: color-mix(in oklab, var(--amber) 88%, #000);
+  }
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 10px;
+  color: var(--ink-2);
+  transition: background-color 150ms ease, color 150ms ease, scale 150ms ease-out;
+  cursor: pointer;
+  position: relative;
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.icon-btn:not(:disabled):active {
+  scale: 0.96;
+}
+.icon-btn[aria-pressed="true"],
+.icon-btn[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+@media (hover: hover) {
+  .icon-btn:not(:disabled):not([aria-pressed="true"]):not([aria-checked="true"]):hover {
+    background: var(--well);
+    color: var(--ink);
+  }
+}
+.icon-btn {
+  flex-shrink: 0;
+}
+.icon-btn.sm {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 8px;
+}
+
+/* Tooltip that opens beside the dock. Instant once one is showing. */
+.tip {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  translate: 0 -50%;
+  padding: 0.3em 0.6em;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  scale: 0.97;
+  transform-origin: left center;
+  transition: opacity 125ms var(--ease-out), scale 125ms var(--ease-out);
+  z-index: 50;
+}
+.tip kbd {
+  margin-left: 0.5em;
+  opacity: 0.6;
+  font-family: inherit;
+}
+.tip.below {
+  left: 50%;
+  top: calc(100% + 8px);
+  translate: -50% 0;
+  transform-origin: center top;
+}
+@media (hover: hover) {
+  .has-tip:hover .tip {
+    opacity: 1;
+    scale: 1;
+    transition-delay: 350ms;
+  }
+}
+.has-tip:focus-visible .tip {
+  opacity: 1;
+  scale: 1;
+}
+
+.field {
+  width: 100%;
+  min-height: 2.3em;
+  padding: 0 0.6em;
+  border-radius: 8px;
+  background: var(--well);
+  border: 1px solid transparent;
+  color: var(--ink);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.field:focus {
+  outline: none;
+  border-color: var(--focus);
+  background: var(--panel-raised);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--compression);
+}
+.field-math {
+  font-family: var(--font-math);
+  font-size: 1.15em;
+  letter-spacing: 0.01em;
+}
+
+.math {
+  font-family: var(--font-math);
+  font-style: italic;
+  font-size: 1.12em;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Variable chips: the handles of the equation. */
+.chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  padding: 0.12em 0.5em;
+  border-radius: 7px;
+  background: var(--well);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, scale 150ms ease-out;
+}
+.chip:active {
+  scale: 0.96;
+}
+.chip[data-state="unbound"] {
+  background: transparent;
+  border: 1px dashed var(--rule-strong);
+  color: var(--ink-2);
+}
+.chip[data-state="armed"],
+.chip[data-hot="true"] {
+  background: var(--amber-wash);
+  border-color: var(--amber);
+  color: var(--amber-ink);
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 1.75rem;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rule-strong);
+}
+input[type="range"]::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rule-strong);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6.5px;
+  border-radius: 50%;
+  background: var(--panel-raised);
+  border: 2px solid var(--ink);
+  transition: scale 150ms ease-out, border-color 150ms ease;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--panel-raised);
+  border: 2px solid var(--ink);
+}
+input[type="range"]:active::-webkit-slider-thumb {
+  scale: 1.15;
+  border-color: var(--amber);
+}
+
+/* ------------------------------------------------- canvas overlay layer */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.overlay > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+
+/* Dimension callout: a number sitting on its dimension line. */
+.dim {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  padding: 0.1em 0.45em;
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--rule);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: box-shadow 150ms ease, color 150ms ease;
+}
+.dim input {
+  width: auto;
+  min-width: 1ch;
+  max-width: 12ch;
+  background: transparent;
+  text-align: right;
+  font: inherit;
+  color: inherit;
+  outline: none;
+  field-sizing: content;
+}
+.dim .unit {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.dim .sym {
+  font-family: var(--font-math);
+  font-style: italic;
+  color: var(--ink-2);
+  margin-right: 0.15em;
+}
+.dim:focus-within {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.dim[data-hot="true"] {
+  box-shadow: 0 0 0 1.5px var(--amber);
+  color: var(--amber-ink);
+}
+.dim[data-quiet="true"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+.dim[data-driven="true"] {
+  box-shadow: 0 0 0 1px var(--amber);
+}
+
+/* Drag handle: a 44px target around a small drafting node. */
+.handle {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+}
+.handle::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  transition: scale 150ms ease-out, border-color 150ms ease, background-color 150ms ease;
+}
+.handle[data-shape="square"]::after {
+  border-radius: 3px;
+}
+.handle:active {
+  cursor: grabbing;
+}
+.handle[data-hot="true"]::after,
+.handle:focus-visible::after {
+  border-color: var(--amber);
+  background: var(--amber);
+  scale: 1.25;
+}
+@media (hover: hover) {
+  .handle:hover::after {
+    border-color: var(--amber);
+    scale: 1.25;
+  }
+}
+.handle:focus-visible {
+  outline: none;
+}
+
+.tether {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 5 5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tether {
+    animation: tether-flow 900ms linear infinite;
+  }
+}
+@keyframes tether-flow {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+
+/* Staged entrance for drawers: opacity, small rise, a touch of blur. */
+@media (prefers-reduced-motion: no-preference) {
+  .enter {
+    animation: enter 300ms var(--ease-out) both;
+  }
+  .enter-right {
+    animation: enter-right 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .enter,
+  .enter-right {
+    animation: fade 200ms ease both;
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+}
+@keyframes enter-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Answers hidden for a prediction: values blur until revealed. */
+:root[data-hide-answers="true"] [data-answer] {
+  filter: blur(7px);
+  user-select: none;
+  pointer-events: none;
+}
+
+.theme-switching * {
+  transition: none !important;
+}
