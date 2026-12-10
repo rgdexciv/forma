@@ -1,16 +1,40 @@
 // The stage owns the renderer, the camera rig, the drafting grid and the
 // overlay, and hands pointer input to whichever bench view is active.
 
-import { DoubleSide, Mesh, PlaneGeometry, Plane, Ray, Raycaster, Scene as ThreeScene, ShaderMaterial, Vector2, Vector3, WebGLRenderer, type Material } from "three";
+import gsap from "gsap";
+import {
+  DoubleSide,
+  GreaterDepth,
+  LessEqualDepth,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  Plane,
+  Ray,
+  Raycaster,
+  Scene as ThreeScene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+  Vector4,
+  WebGLRenderer,
+  WebGLRenderTarget,
+  type Material,
+  type Object3D,
+} from "three";
+import { reducedMotion } from "@/lib/format";
+import { backdropFragment, backdropVertex } from "@/shaders/backdrop";
 import { gridFragment, gridVertex } from "@/shaders/grid";
-import { glassFragment, glassVertex } from "@/shaders/glass";
+import { glassFragment, glassVertex, shellFragment } from "@/shaders/glass";
 import { lineFragment, lineVertex } from "@/shaders/line";
-import { useStore, type State } from "@/store/store";
+import { setHud } from "@/store/hud";
+import { useStore, type State, type Tool } from "@/store/store";
 import type { Mode } from "@/store/scene";
 import type { Core } from "@/wasm/forma";
 import { WasmGeometry } from "./buffers";
 import { Overlay } from "./overlay";
-import { Rig } from "./rig";
+import { BACK, FRONT, ISO, LEFT, RIGHT, Rig, TOP } from "./rig";
+import { screenTriangle } from "./shadow";
 import { readTheme, type RGB, type Theme } from "./theme";
 
 export interface StagePointer {
@@ -39,6 +63,8 @@ export abstract class View {
   pointerUp?(p: StagePointer, s: State): void;
   hover?(p: StagePointer, s: State): void;
   cancel?(): void;
+  /** Anything to draw into textures before the frame itself. */
+  prepare?(): void;
   /** Aim the camera at the model. */
   abstract frameModel(s: State, iso: boolean, animate: boolean): void;
   abstract dispose(): void;
@@ -48,6 +74,14 @@ export type LineMode = "plain" | "ink" | "heat";
 export type ThemeKey = Exclude<keyof Theme, "dark">;
 
 const vec3 = (c: RGB) => new Vector3(c[0], c[1], c[2]);
+
+/** Objects on this layer are drawn once more to a texture: they are what glass bends. */
+export const BEHIND = 1;
+export const seenThrough = (o: Object3D) => o.layers.enable(BEHIND);
+
+const DRAW_TOOLS = new Set<Tool>(["sketch", "rect", "circle", "ngon", "node", "measure"]);
+export const VIEWPOINTS = { iso: ISO, top: TOP, front: FRONT, right: RIGHT, back: BACK, left: LEFT };
+export type Viewpoint = keyof typeof VIEWPOINTS;
 
 export class Stage {
   readonly renderer: WebGLRenderer;
@@ -60,7 +94,16 @@ export class Stage {
   width = 1;
   height = 1;
 
+  /** The view through glass: set by a bench that has a refracting solid on show. */
+  refracting = false;
+  readonly buffer = { value: new Vector2(1, 1) };
+  readonly behind: { value: unknown };
+
+  private backdrop: Mesh;
+  private backdropMat: ShaderMaterial;
+  private behindTarget = new WebGLRenderTarget(4, 4);
   private grid: Mesh;
+  private gridPlane: "xy" | "xz" = "xy";
   private gridMat: ShaderMaterial;
   private views = new Map<Mode, View>();
   private active: View | null = null;
@@ -77,6 +120,8 @@ export class Stage {
   private unsubscribe: () => void;
   private observer: ResizeObserver;
   private ground = new Plane(new Vector3(0, 0, 1), 0);
+  private elevation = new Plane(new Vector3(0, 1, 0), 0);
+  private tmpHit = new Vector3();
   /** Pixels of the canvas covered by chrome on each side. */
   private insets = { right: 0, bottom: 0, top: 0 };
   private tmp = new Vector3();
@@ -88,6 +133,7 @@ export class Stage {
   ) {
     this.renderer = new WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
     this.renderer.setClearColor(0x000000, 0);
+    this.behind = { value: this.behindTarget.texture };
     this.renderer.domElement.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none";
     this.renderer.domElement.setAttribute("aria-label", "Drawing canvas");
     this.renderer.domElement.setAttribute("role", "img");
@@ -95,6 +141,20 @@ export class Stage {
     this.overlay = new Overlay(host, tetherPath);
     this.theme = readTheme();
     this.rig = new Rig(() => this.invalidate());
+
+    this.backdropMat = new ShaderMaterial({
+      vertexShader: backdropVertex,
+      fragmentShader: backdropFragment,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      uniforms: { uPaper: { value: new Vector3() }, uPool: { value: new Vector3() }, uEdge: { value: new Vector3() }, uCentre: { value: new Vector2(0.5, 0.5) }, uAspect: { value: 1 } },
+    });
+    this.backdrop = new Mesh(screenTriangle(), this.backdropMat);
+    this.backdrop.frustumCulled = false;
+    this.backdrop.renderOrder = -20;
+    seenThrough(this.backdrop);
+    this.scene.add(this.backdrop);
 
     this.gridMat = new ShaderMaterial({
       vertexShader: gridVertex,
@@ -105,7 +165,10 @@ export class Stage {
       uniforms: {
         uColor: { value: new Vector3() },
         uAxisColor: { value: new Vector3() },
+        uHot: { value: new Vector3() },
         uFocus: { value: new Vector3() },
+        uCursor: { value: new Vector4(0, 0, 1, 0) },
+        uReveal: { value: 1 },
         uWpp: { value: 0.02 },
         uFade: { value: 80 },
         uMinor: { value: 0.16 },
@@ -116,12 +179,17 @@ export class Stage {
     this.onTheme((t) => {
       this.gridMat.uniforms.uColor.value.set(...t.ink3);
       this.gridMat.uniforms.uAxisColor.value.set(...t.ink2);
-      this.gridMat.uniforms.uMinor.value = t.dark ? 0.2 : 0.17;
-      this.gridMat.uniforms.uMajor.value = t.dark ? 0.4 : 0.36;
+      this.gridMat.uniforms.uHot.value.set(...t.amber);
+      this.gridMat.uniforms.uMinor.value = t.dark ? 0.12 : 0.14;
+      this.gridMat.uniforms.uMajor.value = t.dark ? 0.27 : 0.28;
+      this.backdropMat.uniforms.uPaper.value.set(...t.paper);
+      this.backdropMat.uniforms.uPool.value.set(...t.pool);
+      this.backdropMat.uniforms.uEdge.value.set(...t.vignette);
     });
     this.grid = new Mesh(new PlaneGeometry(6000, 6000), this.gridMat);
     this.grid.renderOrder = -10;
     this.grid.frustumCulled = false;
+    seenThrough(this.grid);
     this.scene.add(this.grid);
 
     const el = this.renderer.domElement;
@@ -129,6 +197,7 @@ export class Stage {
     el.addEventListener("pointermove", this.onMove);
     el.addEventListener("pointerup", this.onUp);
     el.addEventListener("pointercancel", this.onUp);
+    el.addEventListener("pointerleave", () => this.trackCursor(null));
     el.addEventListener("wheel", this.onWheel, { passive: false });
     el.addEventListener("contextmenu", (e) => e.preventDefault());
 
@@ -163,13 +232,20 @@ export class Stage {
   }
 
   /** A constant-width line material in one of the theme's colours. */
-  lineMaterial(color: ThemeKey, width: number, mode: LineMode = "plain", opts: { opacity?: number; depthTest?: boolean; dash?: number } = {}): ShaderMaterial {
+  lineMaterial(
+    color: ThemeKey,
+    width: number,
+    mode: LineMode = "plain",
+    opts: { opacity?: number; /** "front" hides what a solid covers; "hidden" draws only that part. */ depth?: "any" | "front" | "hidden"; /** Dash period in pixels. */ dash?: number; soft?: boolean } = {},
+  ): ShaderMaterial {
+    const depth = opts.depth ?? "any";
     const m = new ShaderMaterial({
       vertexShader: lineVertex,
       fragmentShader: lineFragment,
       transparent: true,
       depthWrite: false,
-      depthTest: opts.depthTest ?? false,
+      depthTest: depth !== "any",
+      depthFunc: depth === "hidden" ? GreaterDepth : LessEqualDepth,
       side: DoubleSide,
       uniforms: {
         uResolution: this.resolution,
@@ -177,6 +253,7 @@ export class Stage {
         uMode: { value: mode === "plain" ? 0 : mode === "ink" ? 1 : 2 },
         uReveal: { value: 1 },
         uDash: { value: opts.dash ?? 0 },
+        uSoft: { value: opts.soft ? 1 : 0 },
         uOpacity: { value: opts.opacity ?? 1 },
         uColor: { value: new Vector3() },
         uTension: { value: new Vector3() },
@@ -189,6 +266,28 @@ export class Stage {
       m.uniforms.uTension.value.set(...t.tension);
       m.uniforms.uCompression.value.set(...t.compression);
       m.uniforms.uNeutral.value.set(...t.ink3);
+    });
+    return m;
+  }
+
+  /** Writes depth only, pushed back a hair, so edges can tell which of them are in front. */
+  depthMaterial(): MeshBasicMaterial {
+    return new MeshBasicMaterial({ colorWrite: false, transparent: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
+  }
+
+  /** A thin shell lit at its rim. */
+  shellMaterial(color: ThemeKey, opacity: number): ShaderMaterial {
+    const m = new ShaderMaterial({
+      vertexShader: glassVertex,
+      fragmentShader: shellFragment,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      uniforms: { uTint: { value: new Vector3() }, uRim: { value: new Vector3() }, uOpacity: { value: opacity } },
+    });
+    this.onTheme((t) => {
+      m.uniforms.uTint.value.set(...t[color]);
+      m.uniforms.uRim.value.set(1, 1, 1);
     });
     return m;
   }
@@ -208,12 +307,26 @@ export class Stage {
         uOpacity: { value: opacity },
         uSelect: { value: 0 },
         uBack: { value: back ? 1 : 0 },
+        // The far side is itself part of that texture, so it must not read it.
+        uBehind: back ? { value: null } : this.behind,
+        uBuffer: this.buffer,
+        uPaper: { value: new Vector3() },
+        uClay: { value: new Vector3() },
+        uBend: { value: 0 },
+        uDark: { value: 0 },
+        uTop: { value: 1 },
+        uStyle: { value: new Vector3(1, 0, 0) },
+        uRound: { value: new Vector3() },
+        uRoom: { value: 6 },
       },
     });
     this.onTheme((t) => {
       m.uniforms.uTint.value.set(...t.glass);
       m.uniforms.uRim.value.copy(vec3(t.dark ? [0.86, 0.92, 1] : [1, 1, 1]));
       m.uniforms.uGlow.value.set(...t.amber);
+      m.uniforms.uPaper.value.set(...t.paper);
+      m.uniforms.uClay.value.set(...t.clay);
+      m.uniforms.uDark.value = t.dark ? 1 : 0;
     });
     return m;
   }
@@ -246,13 +359,57 @@ export class Stage {
 
   /** Lay the drafting grid on the ground (XY) or stand it up (XZ) for elevations. */
   setGridPlane(plane: "xy" | "xz") {
+    this.gridPlane = plane;
     this.grid.rotation.set(plane === "xz" ? Math.PI / 2 : 0, 0, 0);
+    this.invalidate();
+  }
+
+  /** Lower or raise the table, for benches whose model does not stand on z = 0. */
+  setGridHeight(z: number) {
+    if (this.grid.position.z === z) return;
+    this.grid.position.z = z;
     this.invalidate();
   }
 
   setGridOpacity(v: number) {
     this.gridMat.uniforms.uOpacity.value = v;
     this.invalidate();
+  }
+
+  /** Turn to a named viewpoint, keeping the model where it is. */
+  lookFrom(name: Viewpoint) {
+    this.rig.to({ ...VIEWPOINTS[name] }, 0.7);
+  }
+
+  /** The pointer's place on the working plane, for the readout and the lit cells. */
+  private trackCursor(ray: Ray | null) {
+    const upright = this.gridPlane === "xz";
+    const hit = ray?.intersectPlane(upright ? this.elevation : this.ground, this.tmpHit) ?? null;
+    const near = hit && hit.distanceTo(this.rig.target) < this.rig.dist * 4 ? hit : null;
+    setHud({ cursor: near ? [near.x, upright ? near.z : near.y] : null, axes: upright ? ["x", "z"] : ["x", "y"] });
+    const u = this.gridMat.uniforms.uCursor.value as Vector4;
+    const strength = near && DRAW_TOOLS.has(useStore.getState().ui.tool) ? 1 : 0;
+    if (strength === 0 && u.w === 0) return;
+    if (near) u.set(near.x, upright ? near.z : near.y, this.wpp * 130, strength);
+    else u.w = 0;
+    this.invalidate();
+  }
+
+  /** The frame as an image, at twice the screen's resolution. */
+  snapshot(transparent: boolean): Promise<Blob | null> {
+    const dpr = this.renderer.getPixelRatio();
+    // Glass still needs something to bend, so the backdrop stays in its texture.
+    if (transparent) this.backdrop.layers.disable(0);
+    this.sizeBuffers(Math.max(2, dpr));
+    this.draw();
+    this.backdrop.layers.enable(0);
+    return new Promise((done) =>
+      this.renderer.domElement.toBlob((b) => {
+        this.sizeBuffers(dpr);
+        this.invalidate();
+        done(b);
+      }, "image/png"),
+    );
   }
 
   // ------------------------------------------------------------ geometry --
@@ -302,12 +459,15 @@ export class Stage {
       this.active = this.views.get(s.scene.mode) ?? null;
       this.setGridPlane("xy");
       this.setGridOpacity(1);
+      this.setGridHeight(0);
       this.overlay.tether = null;
+      this.refracting = false;
       this.active?.enter(s);
       this.active?.sync(s, null);
       this.active?.frameModel(s, s.ui.frameIso, false);
     } else {
       if (this.prev && s.ui.theme !== this.prev.ui.theme) this.refreshTheme();
+      if (this.prev && s.ui.parallel !== this.prev.ui.parallel) this.rig.setLens(s.ui.parallel ? 1 : 0);
       this.active?.sync(s, this.prev);
       if (this.prev && s.ui.frameRev !== this.prev.ui.frameRev) this.active?.frameModel(s, s.ui.frameIso, true);
     }
@@ -318,6 +478,10 @@ export class Stage {
   /** Start: sync with the store as it is now. */
   start() {
     this.onState(useStore.getState());
+    // The table spreads out from under the model, once.
+    if (reducedMotion()) return;
+    const u = this.gridMat.uniforms.uReveal;
+    gsap.fromTo(u, { value: 0 }, { value: 1, duration: 1.2, ease: "power2.out", onUpdate: () => this.invalidate() });
   }
 
   // --------------------------------------------------------------- input --
@@ -348,8 +512,10 @@ export class Stage {
   private onMove = (e: PointerEvent) => {
     const prev = this.pointers.get(e.pointerId);
     const s = useStore.getState();
+    const p = this.pointer(e);
+    this.trackCursor(p.ray);
     if (!prev) {
-      this.active?.hover?.(this.pointer(e), s);
+      this.active?.hover?.(p, s);
       return;
     }
     const dx = e.clientX - prev.x;
@@ -358,7 +524,7 @@ export class Stage {
     prev.y = e.clientY;
     switch (this.gesture) {
       case "view":
-        this.active?.pointerMove?.(this.pointer(e), s);
+        this.active?.pointerMove?.(p, s);
         break;
       case "orbit":
         this.rig.orbit(dx, dy);
@@ -387,6 +553,7 @@ export class Stage {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {}
     if (this.gesture === "view") this.active?.pointerUp?.(this.pointer(e), useStore.getState());
+    if (this.gesture === "orbit" && this.pointers.size === 0) this.rig.release();
     if (this.pointers.size === 0) this.gesture = null;
     else if (this.gesture === "touch" && this.pointers.size === 1) this.gesture = "orbit";
   };
@@ -394,7 +561,10 @@ export class Stage {
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 32 : 1;
-    this.rig.zoom(Math.exp((e.deltaY * unit * (e.ctrlKey ? 4 : 1)) / 600));
+    // Zoom about the point under the pointer, on the plane through the model that faces the camera.
+    const l = this.local(e.clientX, e.clientY);
+    const facing = new Plane().setFromNormalAndCoplanarPoint(this.rig.camera.getWorldDirection(new Vector3()), this.rig.target);
+    this.rig.glideZoom(Math.exp((e.deltaY * unit * (e.ctrlKey ? 4 : 1)) / 600), this.ray(l.x, l.y).intersectPlane(facing, new Vector3()));
   };
 
   // -------------------------------------------------------------- render --
@@ -403,13 +573,19 @@ export class Stage {
     const r = this.host.getBoundingClientRect();
     this.width = Math.max(1, Math.round(r.width));
     this.height = Math.max(1, Math.round(r.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(this.width, this.height, false);
+    this.sizeBuffers(Math.min(window.devicePixelRatio || 1, 2));
     this.resolution.value.set(this.width, this.height);
+    this.backdropMat.uniforms.uAspect.value = this.width / this.height;
     this.rig.camera.aspect = this.width / this.height;
     this.rig.camera.updateProjectionMatrix();
     this.applyViewOffset();
+  }
+
+  private sizeBuffers(dpr: number) {
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height, false);
+    this.renderer.getDrawingBufferSize(this.buffer.value);
+    this.behindTarget.setSize(this.width, this.height);
   }
 
   private tick = (now: number) => {
@@ -418,6 +594,7 @@ export class Stage {
     this.last = now;
     const s = useStore.getState();
     if (!s.ready) return;
+    this.rig.step(dt);
     const animating = this.active?.frame?.(dt, s) ?? false;
     if (!this.dirty && !animating && !this.rig.moving) return;
     this.dirty = false;
@@ -429,13 +606,32 @@ export class Stage {
       for (const g of WasmGeometry.all) g.sync();
     }
 
+    this.draw();
+    this.overlay.layout(this.project);
+    const e = this.rig.camera.matrixWorld.elements;
+    setHud({ wpp: this.wpp, view: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]] });
+  };
+
+  private draw() {
+    const { renderer, scene } = this;
+    const camera = this.rig.camera;
     const u = this.gridMat.uniforms;
     u.uFocus.value.copy(this.rig.target);
     u.uWpp.value = this.wpp;
-    u.uFade.value = Math.max(30, this.rig.dist * 3.2);
-    this.renderer.render(this.scene, this.rig.camera);
-    this.overlay.layout(this.project);
-  };
+    u.uFade.value = Math.max(24, this.rig.dist * 2.7);
+    const c = this.project(this.rig.target);
+    this.backdropMat.uniforms.uCentre.value.set(c.x / this.width, 1 - c.y / this.height);
+    this.active?.prepare?.();
+    if (this.refracting) {
+      camera.layers.set(BEHIND);
+      renderer.setRenderTarget(this.behindTarget);
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      camera.layers.set(0);
+    }
+    renderer.render(scene, camera);
+  }
 
   dispose() {
     cancelAnimationFrame(this.raf);
@@ -450,6 +646,7 @@ export class Stage {
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else mat?.dispose?.();
     });
+    this.behindTarget.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

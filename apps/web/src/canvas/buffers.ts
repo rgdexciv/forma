@@ -11,7 +11,6 @@ export const MESH: Layout = { position: [Chan.Positions, 3], normal: [Chan.Norma
 export const FLAT: Layout = { position: [Chan.Positions, 3] };
 export const RIBBON: Layout = { position: [Chan.Positions, 3], aOther: [Chan.Others, 3], aParam: [Chan.Params, 2], aScalar: [Chan.Scalars, 1] };
 export const SCALAR_MESH: Layout = { position: [Chan.Positions, 3], normal: [Chan.Normals, 3], aScalar: [Chan.Scalars, 1] };
-export const POINTS: Layout = { position: [Chan.Positions, 3], aScalar: [Chan.Scalars, 1] };
 
 export class WasmGeometry {
   /** Every live geometry, so the stage can rebind them all if memory grows. */

@@ -6,6 +6,9 @@ export type RGB = [number, number, number];
 export interface Theme {
   dark: boolean;
   paper: RGB;
+  /** The pool of light under the model, and the fall-off at the corners. */
+  pool: RGB;
+  vignette: RGB;
   ink: RGB;
   ink2: RGB;
   ink3: RGB;
@@ -13,6 +16,8 @@ export interface Theme {
   tension: RGB;
   compression: RGB;
   glass: RGB;
+  clay: RGB;
+  shade: RGB;
 }
 
 function hex(v: string): RGB {
@@ -28,6 +33,8 @@ export function readTheme(): Theme {
   return {
     dark: document.documentElement.dataset.theme === "dark",
     paper: get("--paper"),
+    pool: get("--pool"),
+    vignette: get("--vignette"),
     ink: get("--ink"),
     ink2: get("--ink-2"),
     ink3: get("--ink-3"),
@@ -35,8 +42,14 @@ export function readTheme(): Theme {
     tension: get("--tension"),
     compression: get("--compression"),
     glass: get("--glass"),
+    clay: get("--clay"),
+    shade: get("--shade"),
   };
 }
+
+/** Steepness, flat to steep: blue to amber, rising in lightness the whole way. */
+export const SLOPE_RAMP = ["#1f3f94", "#3f73cf", "#93a6c4", "#e2a744", "#ffd067"];
+export const slopeRamp = (): RGB[] => SLOPE_RAMP.map(hex);
 
 export const mixRGB = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
