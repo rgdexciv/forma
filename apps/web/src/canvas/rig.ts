@@ -26,6 +26,7 @@ export class Rig {
   dist = 34;
   readonly target = new Vector3();
   private tween: gsap.core.Tween | null = null;
+  private busy = false;
 
   constructor(private onChange: () => void) {
     this.camera.up.set(0, 0, 1);
@@ -80,6 +81,7 @@ export class Rig {
   stop() {
     this.tween?.kill();
     this.tween = null;
+    this.busy = false;
   }
 
   /** Glide to a pose. Azimuth takes the short way round. */
@@ -109,10 +111,15 @@ export class Rig {
       write();
       return;
     }
-    this.tween = gsap.to(from, { ...end, duration, ease, onUpdate: write });
+    const done = () => {
+      this.busy = false;
+    };
+    this.busy = true;
+    this.tween = gsap.to(from, { ...end, duration, ease, onUpdate: write, onComplete: done, onInterrupt: done });
   }
 
+  /** True from the moment a glide is asked for until it ends or is cut short. */
   get moving() {
-    return !!this.tween?.isActive();
+    return this.busy;
   }
 }

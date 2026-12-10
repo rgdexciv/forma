@@ -9,7 +9,7 @@ import type { AtlasEntry, Core, Metrics, ShapeJson } from "@/wasm/forma";
 import { detectTheorem, evalEquation, planInverse, solveInverse } from "./equations";
 import { defaultBinding, isClosedShape, isDrivable, measureValue, MEASURES, setMeasure, starterEquations, volumeEquation } from "./measures";
 import { deleteWorkspace, lastWorkspaceId, listWorkspaces, loadWorkspace, saveWorkspace, type WorkspaceMeta } from "./persist";
-import { fetchScene, joinRoom, publishScene, type Room, type RoomMessage } from "./room";
+import { fetchScene, importHostKey, joinRoom, makeHostKeys, publishScene, secureId, signHost, verifyHost, type HostMessage, type Room, type RoomMessage } from "./room";
 import { emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
 import { buildLink, clearLink, decodeScene, encodeScene, forkScene, readLink } from "./share";
 
@@ -65,6 +65,8 @@ export interface RoomState {
   role: "host" | "student" | null;
   backend: "supabase" | "local" | null;
   link: string | null;
+  /** The room's public signing key, carried in the link. */
+  hostKey: string | null;
   prompt: string;
   frozen: boolean;
   peers: number;
@@ -130,7 +132,7 @@ export const useStore = create<State>(() => ({
   ui: initialUI,
   hist: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null },
   workspaces: [],
-  room: { id: null, role: null, backend: null, link: null, prompt: "", frozen: false, peers: 0, submissions: [], submitted: false, poll: null },
+  room: { id: null, role: null, backend: null, link: null, hostKey: null, prompt: "", frozen: false, peers: 0, submissions: [], submitted: false, poll: null },
 }));
 
 const get = useStore.getState;
@@ -138,10 +140,21 @@ const set = useStore.setState;
 
 let core: Core;
 let room: Room | null = null;
-const me = uid();
+const me = secureId();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 let tween: gsap.core.Tween | null = null;
+/** True from the moment an animation is asked for until it ends or is cut short. */
+let busy = false;
+const idle = () => {
+  busy = false;
+};
+/** Stop whatever is animating. */
+function halt() {
+  tween?.kill();
+  tween = null;
+  busy = false;
+}
 
 export const getCore = () => core;
 
@@ -230,7 +243,7 @@ function resetHistory(scene: Scene) {
 }
 
 function openScene(scene: Scene, frameIso?: boolean) {
-  tween?.kill();
+  halt();
   const metrics = applySolid(scene.solid);
   set((st) => ({
     scene,
@@ -267,55 +280,118 @@ function tally(scene: Scene): Metrics {
   return m;
 }
 
-function onRoomMessage(m: RoomMessage) {
-  const st = get();
-  if (m.from === me) return;
+/** Host only: the private half of the room's signing key. */
+let signKey: CryptoKey | null = null;
+/** Student only: the instructor's public key, taken from the link. */
+let hostKey: CryptoKey | null = null;
+/** Highest sequence number acted on. Older or repeated messages are replays. */
+let lastSeq = 0;
+let sentSeq = 0;
+const voters = new Set<string>();
+const MAX_SUBMISSIONS = 200;
+const MAX_VOTERS = 5000;
+
+const isSender = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 64;
+
+type HostBody = { type: "freeze"; scene: Scene; prompt: string } | { type: "poll"; question: string; options: string[] } | { type: "reveal" };
+
+/** Sign and send a message only the instructor may send. Returns its sequence number, or 0 if it could not be signed. */
+async function sendHost(body: HostBody): Promise<number> {
+  const id = get().room.id;
+  if (!room || !id || !signKey) return 0;
+  sentSeq = Math.max(sentSeq + 1, Date.now());
+  const message = { ...body, from: me, seq: sentSeq, sig: "" } as HostMessage;
+  message.sig = await signHost(signKey, id, message);
+  room?.send(message);
+  return message.seq;
+}
+
+/**
+ * A message that changes what students see. Anyone in the room can put
+ * bytes on the channel, so it is acted on only if it carries the
+ * instructor's signature and is newer than the last one accepted.
+ */
+async function acceptHost(m: HostMessage) {
+  const id = get().room.id;
+  if (get().room.role !== "student" || !id || !hostKey) return;
+  if (typeof m.sig !== "string" || m.sig.length > 200 || !Number.isSafeInteger(m.seq) || m.seq <= lastSeq) return;
+  if (!(await verifyHost(hostKey, id, m))) return;
+  if (m.seq <= lastSeq || get().room.id !== id) return;
+  lastSeq = m.seq;
   switch (m.type) {
-    case "hello":
-      if (st.room.role === "host") {
-        set((s) => ({ room: { ...s.room, peers: s.room.peers + 1 } }));
-        // Late joiners get the current poll.
-        if (st.room.poll) room?.send({ type: "poll", from: me, question: st.room.poll.question, options: st.room.poll.options });
-      }
+    case "freeze": {
+      const scene = normalizeScene(m.scene);
+      if (!scene) return;
+      const prompt = typeof m.prompt === "string" ? m.prompt.slice(0, 300) : "";
+      set((s) => ({ room: { ...s.room, prompt, frozen: true, submitted: false } }));
+      openScene(forkScene(scene, `${scene.title} (my copy)`));
+      notify("Your instructor shared a new scene. This copy is yours to change.");
       break;
-    case "freeze":
-      if (st.room.role === "student") {
-        set((s) => ({ room: { ...s.room, prompt: m.prompt, frozen: true, submitted: false } }));
-        openScene(forkScene(m.scene, `${m.scene.title} (my copy)`));
-        notify("Your instructor shared a new scene. This copy is yours to change.");
-      }
+    }
+    case "poll": {
+      if (typeof m.question !== "string" || !Array.isArray(m.options)) return;
+      const options = m.options.filter((o): o is string => typeof o === "string" && o.trim() !== "").slice(0, 8).map((o) => o.slice(0, 120));
+      if (options.length < 2) return;
+      set((s) => ({ room: { ...s.room, poll: { question: m.question.slice(0, 300), options, votes: options.map(() => 0), voted: null } } }));
+      ui({ classroom: true });
+      actions.setHideAnswers(true);
       break;
-    case "submit":
-      if (st.room.role === "host") {
-        const sub: Submission = { from: m.from, name: m.name, scene: m.scene, metrics: tally(m.scene) };
-        set((s) => ({ room: { ...s.room, submissions: [...s.room.submissions.filter((x) => x.from !== m.from), sub] } }));
-      }
-      break;
-    case "poll":
-      if (st.room.role === "student") {
-        set((s) => ({ room: { ...s.room, poll: { question: m.question, options: m.options, votes: m.options.map(() => 0), voted: null } } }));
-        ui({ classroom: true });
-        actions.setHideAnswers(true);
-      }
-      break;
-    case "vote":
-      if (st.room.role === "host" && st.room.poll) {
-        const votes = [...st.room.poll.votes];
-        if (m.option >= 0 && m.option < votes.length) votes[m.option] += 1;
-        set((s) => ({ room: { ...s.room, poll: { ...s.room.poll!, votes } } }));
-      }
-      break;
+    }
     case "reveal":
       actions.setHideAnswers(false);
       break;
   }
 }
 
+/** Everything on the channel is untrusted input: check its shape before using any of it. */
+function onRoomMessage(raw: unknown) {
+  if (!raw || typeof raw !== "object") return;
+  const m = raw as RoomMessage;
+  if (!isSender(m.from) || m.from === me) return;
+  const st = get();
+  switch (m.type) {
+    case "hello":
+      if (st.room.role === "host") {
+        set((s) => ({ room: { ...s.room, peers: Math.min(999, s.room.peers + 1) } }));
+        // Late joiners get the current poll.
+        if (st.room.poll) void sendHost({ type: "poll", question: st.room.poll.question, options: st.room.poll.options });
+      }
+      break;
+    case "freeze":
+    case "poll":
+    case "reveal":
+      void acceptHost(m);
+      break;
+    case "submit": {
+      if (st.room.role !== "host") break;
+      const scene = normalizeScene(m.scene);
+      if (!scene) break;
+      const known = st.room.submissions.some((x) => x.from === m.from);
+      if (!known && st.room.submissions.length >= MAX_SUBMISSIONS) break;
+      const name = (typeof m.name === "string" ? m.name : "").trim().slice(0, 40) || "Anonymous";
+      const sub: Submission = { from: m.from, name, scene, metrics: tally(scene) };
+      set((s) => ({ room: { ...s.room, submissions: [...s.room.submissions.filter((x) => x.from !== m.from), sub] } }));
+      break;
+    }
+    case "vote": {
+      // One vote per sender.
+      if (st.room.role !== "host" || !st.room.poll || !Number.isInteger(m.option) || voters.has(m.from) || voters.size >= MAX_VOTERS) break;
+      if (m.option < 0 || m.option >= st.room.poll.votes.length) break;
+      voters.add(m.from);
+      const votes = [...st.room.poll.votes];
+      votes[m.option] += 1;
+      set((s) => ({ room: { ...s.room, poll: s.room.poll ? { ...s.room.poll, votes } : null } }));
+      break;
+    }
+  }
+}
+
 function enterRoom(id: string, role: "host" | "student") {
   room?.close();
   room = joinRoom(id, onRoomMessage);
+  voters.clear();
   set((s) => ({ room: { ...s.room, id, role, backend: room!.backend, peers: 0, submissions: [], submitted: false, poll: null } }));
-  if (role === "student") room.send({ type: "hello", from: me, name: "student" });
+  if (role === "student") room.send({ type: "hello", from: me });
 }
 
 // --------------------------------------------------------------- actions --
@@ -351,6 +427,10 @@ export const actions = {
     }
     openScene(scene ?? newScene());
     if (link.room) {
+      // The link names the instructor's key and the moment it was made:
+      // only messages signed with that key, and newer than the link, are obeyed.
+      hostKey = link.hk ? await importHostKey(link.hk) : null;
+      lastSeq = link.since ?? 0;
       enterRoom(link.room, "student");
       set((s) => ({ room: { ...s.room, frozen: forked, prompt: link.prompt ?? "" } }));
       ui({ classroom: true });
@@ -389,7 +469,7 @@ export const actions = {
 
   setMode(mode: Mode) {
     if (get().scene.mode === mode) return;
-    tween?.kill();
+    halt();
     mutate((s) => ({ ...s, mode }), { label: `Open ${mode} bench` });
     const s = get().scene;
     ui({
@@ -437,7 +517,7 @@ export const actions = {
   // ---- history
 
   undo() {
-    tween?.kill();
+    halt();
     const raw = core.engine.history_undo();
     const scene = raw ? normalizeScene(JSON.parse(raw)) : null;
     if (scene) {
@@ -449,7 +529,7 @@ export const actions = {
   },
 
   redo() {
-    tween?.kill();
+    halt();
     const raw = core.engine.history_redo();
     const scene = raw ? normalizeScene(JSON.parse(raw)) : null;
     if (scene) {
@@ -522,11 +602,14 @@ export const actions = {
 
   animateUnfold(to: number) {
     const o = { v: get().scene.solid.unfold };
-    tween?.kill();
+    halt();
+    busy = true;
     tween = gsap.to(o, {
       v: to,
       duration: reducedMotion() ? 0 : 1.4,
       ease: "power2.inOut",
+      onComplete: idle,
+      onInterrupt: idle,
       onUpdate: () => void mutateSolid((s) => ({ ...s, unfold: o.v })),
     });
   },
@@ -659,7 +742,7 @@ export const actions = {
   glide(measure: MeasureId, to: number, label: string) {
     const st = get();
     const from = measureValue(st.scene.solid, st.metrics, measure, st.scene.t);
-    tween?.kill();
+    halt();
     const o = { v: from };
     ui({ hot: measure });
     const finish = () => {
@@ -667,17 +750,22 @@ export const actions = {
       ui({ hot: null });
     };
     if (reducedMotion() || !Number.isFinite(from)) return finish();
+    busy = true;
     tween = gsap.to(o, {
       v: to,
       duration: 0.75,
       ease: "power2.inOut",
       onUpdate: () => void actions.setMeasure(measure, o.v),
-      onComplete: finish,
+      onInterrupt: idle,
+      onComplete: () => {
+        idle();
+        finish();
+      },
     });
   },
 
   /** True while a solve or unfold animation is running. */
-  animating: () => !!tween?.isActive(),
+  animating: () => busy,
 
   // ---- time
 
@@ -766,7 +854,7 @@ export const actions = {
     } else if (entry.model.mode === "truss") {
       scene = { ...base, truss: structuredClone(TRUSS_PRESETS[p.preset as string] ?? TRUSS_PRESETS.triangle) };
     }
-    tween?.kill();
+    halt();
     replaceScene(scene, { label: `Load ${entry.title}` }, true);
     const s = get();
     ui({
@@ -791,40 +879,54 @@ export const actions = {
 
   animateMatrix(to: number) {
     const o = { v: get().ui.matrixK };
-    tween?.kill();
+    halt();
     if (reducedMotion()) return ui({ matrixK: to });
-    tween = gsap.to(o, { v: to, duration: 1.3, ease: "power2.inOut", onUpdate: () => ui({ matrixK: o.v }) });
+    busy = true;
+    tween = gsap.to(o, { v: to, duration: 1.3, ease: "power2.inOut", onUpdate: () => ui({ matrixK: o.v }), onComplete: idle, onInterrupt: idle });
   },
 
   // ---- classroom
 
-  hostRoom() {
+  async hostRoom() {
     if (get().room.role === "host") return;
-    enterRoom(uid(), "host");
+    const keys = await makeHostKeys();
+    if (get().room.role === "host") return;
+    signKey = keys?.sign ?? null;
+    sentSeq = 0;
+    enterRoom(secureId(), "host");
+    set((s) => ({ room: { ...s.room, hostKey: keys?.pub ?? null } }));
+    if (!keys) notify("This page is not served securely, so live polls and re-sent scenes are off. Shared links still work.", "warn");
   },
 
   leaveRoom() {
     room?.close();
     room = null;
-    set((s) => ({ room: { ...s.room, id: null, role: null, backend: null, link: null, frozen: false, submissions: [], poll: null, peers: 0 } }));
+    signKey = null;
+    hostKey = null;
+    lastSeq = 0;
+    voters.clear();
+    set((s) => ({ room: { ...s.room, id: null, role: null, backend: null, link: null, hostKey: null, frozen: false, submissions: [], poll: null, peers: 0 } }));
     ui({ compare: [] });
   },
 
   /** Freeze the scene and produce the link students open. */
   async freeze(prompt: string): Promise<string> {
-    actions.hostRoom();
+    await actions.hostRoom();
     const st = get();
     const id = st.room.id!;
+    const task = prompt.slice(0, 300);
+    // Students already in the room get the scene now; the link is for everyone after.
+    const seq = (await sendHost({ type: "freeze", scene: st.scene, prompt: task })) || Date.now();
     const stored = await publishScene(st.scene, id);
-    const link = stored ? buildLink({ room: id, scene: stored, prompt }) : buildLink({ room: id, prompt, fork: await encodeScene(st.scene) });
-    set((s) => ({ room: { ...s.room, link, prompt, frozen: true, submissions: [] } }));
-    room?.send({ type: "freeze", from: me, scene: st.scene, prompt });
+    const base = { room: id, prompt: task, hk: st.room.hostKey ?? undefined, since: seq };
+    const link = stored ? buildLink({ ...base, scene: stored }) : buildLink({ ...base, fork: await encodeScene(st.scene) });
+    set((s) => ({ room: { ...s.room, link, prompt: task, frozen: true, submissions: [] } }));
     return link;
   },
 
   submit(name: string) {
     if (!room) return;
-    room.send({ type: "submit", from: me, name: name.trim() || "Anonymous", scene: get().scene });
+    room.send({ type: "submit", from: me, name: name.trim().slice(0, 40) || "Anonymous", scene: get().scene });
     set((s) => ({ room: { ...s.room, submitted: true } }));
     notify("Sent to your instructor. You can keep working and send again.");
   },
@@ -834,16 +936,19 @@ export const actions = {
     ui({ compare: on ? get().room.submissions : [], frameRev: get().ui.frameRev + 1, frameIso: true });
   },
 
-  startPoll(question: string, options: string[]) {
-    actions.hostRoom();
-    set((s) => ({ room: { ...s.room, poll: { question, options, votes: options.map(() => 0), voted: null } } }));
-    room?.send({ type: "poll", from: me, question, options });
+  async startPoll(question: string, options: string[]) {
+    await actions.hostRoom();
+    voters.clear();
+    const q = question.slice(0, 300);
+    const opts = options.slice(0, 8).map((o) => o.slice(0, 120));
+    set((s) => ({ room: { ...s.room, poll: { question: q, options: opts, votes: opts.map(() => 0), voted: null } } }));
     actions.setHideAnswers(true);
+    await sendHost({ type: "poll", question: q, options: opts });
   },
 
   vote(option: number) {
     const p = get().room.poll;
-    if (!p || p.voted !== null) return;
+    if (!p || p.voted !== null || !Number.isInteger(option) || option < 0 || option >= p.options.length) return;
     const votes = [...p.votes];
     votes[option] += 1;
     set((s) => ({ room: { ...s.room, poll: { ...p, votes: s.room.role === "host" ? votes : p.votes, voted: option } } }));
@@ -852,10 +957,11 @@ export const actions = {
 
   reveal() {
     actions.setHideAnswers(false);
-    room?.send({ type: "reveal", from: me });
+    void sendHost({ type: "reveal" });
   },
 
   endPoll() {
+    voters.clear();
     set((s) => ({ room: { ...s.room, poll: null } }));
   },
 };

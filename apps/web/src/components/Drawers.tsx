@@ -386,7 +386,7 @@ export function ClassroomDrawer() {
                     data-testid="poll-start"
                     disabled={!question.trim() || options.split("\n").filter((o) => o.trim()).length < 2}
                     onClick={() =>
-                      actions.startPoll(
+                      void actions.startPoll(
                         question.trim(),
                         options
                           .split("\n")
