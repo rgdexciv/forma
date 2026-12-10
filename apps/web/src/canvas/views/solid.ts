@@ -8,25 +8,26 @@ import {
   BufferGeometry,
   DoubleSide,
   Group as Group3,
-  HemisphereLight,
   InstancedMesh,
   Matrix4,
   Mesh,
-  MeshLambertMaterial,
+  MeshBasicMaterial,
   Plane,
   PlaneGeometry,
   Quaternion,
   ShaderMaterial,
   Vector3,
 } from "three";
-import { deg, rad, reducedMotion, short } from "@/lib/format";
+import { deg, fixed, rad, reducedMotion, short } from "@/lib/format";
+import { cubeFragment, cubeVertex } from "@/shaders/cubes";
 import { isClosedShape, isDrivable, measureUnit, measureValue, MEASURES, shapeCentre, shapeExtent, measureAnchor } from "@/store/measures";
 import type { MeasureId, SolidScene } from "@/store/scene";
-import { actions, applySolid, type State } from "@/store/store";
+import { actions, applySolid, DRAWING, type State } from "@/store/store";
 import { Chan, Group, type ShapeJson } from "@/wasm/forma";
 import { FLAT, JsRibbon, MESH, RIBBON, WasmGeometry } from "../buffers";
 import { ISO, TOP } from "../rig";
-import { type Stage, type StagePointer, View } from "../stage";
+import { GroundShadow } from "../shadow";
+import { BEHIND, seenThrough, type Stage, type StagePointer, View } from "../stage";
 
 type P2 = [number, number];
 type P3 = [number, number, number];
@@ -45,11 +46,17 @@ interface DimSpec {
 }
 
 interface Drag {
-  kind: "height" | "width" | "depth" | "radius" | "vertex" | "slice" | "stroke";
+  kind: "height" | "width" | "depth" | "radius" | "vertex" | "slice" | "stroke" | "draft";
   index?: number;
   y0: number;
   v0: number;
   wpp: number;
+}
+
+/** A place on the model or the table that the measuring tool can hold on to. */
+interface Grip {
+  at: Vector3;
+  kind: "corner" | "middle" | "edge" | "face" | "grid";
 }
 
 /** Corner points of a rectangle shape, counter-clockwise from the low corner. */
@@ -158,7 +165,16 @@ export class SolidView extends View {
   private netMesh: Mesh;
   private netLineMesh: Mesh;
   private cubes: InstancedMesh | null = null;
-  private cubeMat: MeshLambertMaterial;
+  private cubeMat: ShaderMaterial;
+  private depthMat: MeshBasicMaterial;
+  private depthMesh: Mesh;
+  private glintMesh: Mesh;
+  private hiddenMesh: Mesh;
+  /** The two upright lines where a round wall turns out of sight. They move with the camera. */
+  private limb = new JsRibbon();
+  private limbMesh: Mesh;
+  private shadow: GroundShadow;
+  private styleName = "glass";
   private cubeInfo = { count: 0, per_layer: 0, layers: 0 };
   private ghosts = new Group3();
 
@@ -168,6 +184,14 @@ export class SolidView extends View {
   private dimMesh: Mesh;
   private dimHotMesh: Mesh;
   private strokeMesh: Mesh;
+  /** The measuring tool's line, and the x, y and z steps that make it up. */
+  private rule = new JsRibbon();
+  private ruleSteps = new JsRibbon();
+  private ruleMesh: Mesh;
+  private ruleStepMesh: Mesh;
+  private held: { a: Vector3; b: Vector3 | null; done: boolean } | null = null;
+  private draftFrom: P2 = [0, 0];
+  private draft: ShapeJson | null = null;
 
   private glassMats: ShaderMaterial[];
   private inkMat: ShaderMaterial;
@@ -217,8 +241,13 @@ export class SolidView extends View {
       return mesh;
     };
 
+    this.shadow = new GroundShadow(this.solid.geometry);
+    stage.onTheme((t) => this.shadow.theme(t));
+    seenThrough(add(this.shadow.mesh, -8));
+
     this.footMat = flat("glass", 0.13);
     this.footMesh = add(new Mesh(this.footprint.geometry, this.footMat), 0);
+    seenThrough(this.footMesh);
     this.inkMat = stage.lineMaterial("ink", 2, "ink");
     this.inkMesh = add(new Mesh(this.ink.geometry, this.inkMat), 6);
 
@@ -226,14 +255,30 @@ export class SolidView extends View {
     const front = stage.glassMaterial(false);
     this.glassMats = [back, front];
     this.glassBack = add(new Mesh(this.solid.geometry, back), 2);
-    this.glassFront = add(new Mesh(this.solid.geometry, front), 3);
-    this.edgeMesh = add(new Mesh(this.edges.geometry, stage.lineMaterial("ink", 1.5)), 5);
+    seenThrough(this.glassBack);
+    // Depth goes down after everything inside the block and before its edges, so
+    // an edge knows whether it is in front of the block or behind it.
+    this.depthMat = stage.depthMaterial();
+    this.depthMesh = add(new Mesh(this.solid.geometry, this.depthMat), 4.5);
+    seenThrough(this.depthMesh);
+    this.glassFront = add(new Mesh(this.solid.geometry, front), 4.8);
+    const glint = stage.lineMaterial("pool", 9, "plain", { soft: true, depth: "front", opacity: 0.7 });
+    stage.onTheme((t) => {
+      glint.uniforms.uColor.value.set(...(t.dark ? t.glass : t.pool));
+      glint.uniforms.uOpacity.value = t.dark ? 0.42 : 0.75;
+    });
+    this.glintMesh = add(new Mesh(this.edges.geometry, glint), 5);
+    this.hiddenMesh = add(new Mesh(this.edges.geometry, stage.lineMaterial("ink2", 1.1, "plain", { depth: "hidden", opacity: 0.6, dash: 7 })), 5.1);
+    this.edgeMesh = add(new Mesh(this.edges.geometry, stage.lineMaterial("ink", 1.6, "plain", { depth: "front" })), 5.2);
 
     this.slicePlane = add(new Mesh(new PlaneGeometry(1, 1), flat("amber", 0.1)), 4);
     this.sectionMesh = add(new Mesh(this.section.geometry, flat("amber", 0.4)), 4);
     this.sectionLineMesh = add(new Mesh(this.sectionLine.geometry, stage.lineMaterial("amber", 2.5)), 7);
 
-    const netMat = stage.glassMaterial(false, 0.34);
+    this.limbMesh = add(new Mesh(this.limb.geometry, stage.lineMaterial("ink", 1.6)), 5.2);
+    this.limbMesh.visible = false;
+
+    const netMat = stage.glassMaterial(false, 0.4);
     netMat.side = DoubleSide;
     this.netMesh = add(new Mesh(this.net.geometry, netMat), 3);
     this.netLineMesh = add(new Mesh(this.netLine.geometry, stage.lineMaterial("ink", 1.5)), 5);
@@ -242,12 +287,22 @@ export class SolidView extends View {
     this.dimHotMesh = add(new Mesh(this.dimsHot.geometry, stage.lineMaterial("amber", 2.5)), 9);
     this.strokeMat = stage.lineMaterial("ink", 2.5);
     this.strokeMesh = add(new Mesh(this.stroke.geometry, this.strokeMat), 10);
+    this.ruleStepMesh = add(new Mesh(this.ruleSteps.geometry, stage.lineMaterial("amber", 1.2, "plain", { dash: 6, opacity: 0.85 })), 11);
+    this.ruleMesh = add(new Mesh(this.rule.geometry, stage.lineMaterial("amber", 2.4)), 12);
+    this.ruleMesh.visible = this.ruleStepMesh.visible = false;
 
-    this.cubeMat = new MeshLambertMaterial({ transparent: true, opacity: 0.92 });
-    stage.onTheme((t) => this.cubeMat.color.setRGB(t.glass[0], t.glass[1], t.glass[2]));
-    const light = new HemisphereLight(0xffffff, 0x8899aa, 2.4);
-    light.position.set(-0.4, -0.6, 1);
-    this.root.add(light);
+    this.cubeMat = new ShaderMaterial({
+      vertexShader: cubeVertex,
+      fragmentShader: cubeFragment,
+      transparent: true,
+      uniforms: { uTint: { value: new Vector3() }, uRim: { value: new Vector3(1, 1, 1) }, uInk: { value: new Vector3() }, uUnit: { value: 1 }, uDark: { value: 0 } },
+    });
+    stage.onTheme((t) => {
+      const u = this.cubeMat.uniforms;
+      u.uTint.value.set(...t.glass);
+      u.uInk.value.set(...(t.dark ? t.vignette : t.ink));
+      u.uDark.value = t.dark ? 1 : 0;
+    });
     this.root.add(this.ghosts);
   }
 
@@ -280,10 +335,12 @@ export class SolidView extends View {
 
     const view = has ? solid.view : "none";
     const unfolding = view === "unfold" && solid.unfold > 1e-4;
+    const body = has && !unfolding;
     this.footMesh.visible = closed;
-    this.inkMesh.visible = closed;
-    this.glassBack.visible = this.glassFront.visible = has && !unfolding;
-    this.edgeMesh.visible = has && !unfolding;
+    this.inkMesh.visible = closed && !body;
+    this.glassBack.visible = this.glassFront.visible = this.depthMesh.visible = body;
+    this.edgeMesh.visible = this.glintMesh.visible = this.hiddenMesh.visible = body;
+    this.shadow.mesh.visible = body;
     this.strokeMesh.visible = !this.stroke.empty;
 
     // Open strokes (a line, a curve) are drawn as they are.
@@ -303,9 +360,29 @@ export class SolidView extends View {
     // Highlights.
     const hot = s.ui.hot;
     const whole = hot === "volume" || hot === "surfaceArea" || hot === "lateralArea";
+    // Studies look inside the block, so there the glass is thin and bends nothing.
+    const inside = view === "cubes" || view === "slice";
+    if (s.ui.style !== this.styleName || !prev) this.setStyle(s.ui.style, !prev);
+    const bends = body && !inside && s.ui.style === "glass";
+    this.stage.refracting = bends;
+    const extent = solid.shape ? shapeExtent(solid.shape) : 1;
     for (const m of this.glassMats) {
-      m.uniforms.uSelect.value = whole ? 1 : 0;
-      m.uniforms.uOpacity.value = view === "cubes" ? 0.07 : view === "slice" ? 0.14 : 0.22;
+      const u = m.uniforms;
+      u.uSelect.value = whole ? 1 : 0;
+      u.uOpacity.value = view === "cubes" ? 0.05 : view === "slice" ? 0.12 : 0.22;
+      u.uBend.value = bends ? Math.min(extent * 1.15, solid.height * 1.1 + 0.3) : 0;
+      u.uTop.value = Math.max(solid.height, 1e-3);
+      const c = solid.shape ? shapeCentre(solid.shape) : [0, 0];
+      u.uRound.value.set(c[0], c[1], solid.shape?.kind === "circle" ? 1 : 0);
+      u.uRoom.value = Math.max(extent, solid.height * 0.5) * 2.3;
+    }
+    // Through glass the far edges are seen bent with everything else behind it.
+    if (bends) this.hiddenMesh.layers.set(BEHIND);
+    else this.hiddenMesh.layers.set(0);
+    if (s.ui.style === "clay" && !inside) this.hiddenMesh.visible = false;
+    if (revChanged && body && solid.shape) {
+      const c = shapeCentre(solid.shape);
+      this.shadow.place(c[0], c[1], extent, solid.height);
     }
     this.footMat.uniforms.uOpacity.value = hot === "baseArea" ? 0.42 : 0.13;
     this.footMat.uniforms.uColor.value.set(...(hot === "baseArea" ? this.stage.theme.amber : this.stage.theme.glass));
@@ -327,13 +404,31 @@ export class SolidView extends View {
 
     if (s.ui.compare !== this.lastCompare) this.buildGhosts(s);
 
+    if (prev && prev.ui.tool !== s.ui.tool) this.dropAids();
+    if (revChanged && this.held) this.dropAids();
+
     this.buildDimSpecs(s);
     this.syncLabels(s);
     this.syncHandles(s);
     this.syncTether(s);
     this.layoutDims(true);
     if (!s.ui.armed) this.stage.overlay.clear("solid:pick");
-    this.stage.renderer.domElement.style.cursor = s.ui.tool === "sketch" ? "crosshair" : s.ui.armed ? "copy" : "";
+    this.stage.renderer.domElement.style.cursor = DRAWING.has(s.ui.tool) || s.ui.tool === "measure" ? "crosshair" : s.ui.armed ? "copy" : "";
+  }
+
+  prepare() {
+    this.shadow.update(this.stage.renderer);
+  }
+
+  private setStyle(name: State["ui"]["style"], now: boolean) {
+    this.styleName = name;
+    const to = { x: name === "glass" ? 1 : 0, y: name === "clay" ? 1 : 0, z: name === "xray" ? 1 : 0 };
+    for (const m of this.glassMats) {
+      const v = m.uniforms.uStyle.value as Vector3;
+      gsap.killTweensOf(v);
+      if (now || reducedMotion()) v.set(to.x, to.y, to.z);
+      else gsap.to(v, { ...to, duration: 0.35, ease: "power2.out", onUpdate: () => this.stage.invalidate() });
+    }
   }
 
   private tilt(s: State, up: boolean) {
@@ -354,7 +449,7 @@ export class SolidView extends View {
     let pose = {
       ...(iso ? ISO : TOP),
       target: new Vector3(c[0] + (spread > 1 ? r * 0.55 : 0), c[1], iso ? h * 0.42 : 0),
-      dist: this.stage.fit(Math.max(13, r * 6.2)),
+      dist: this.stage.fit(iso ? Math.max(11, r * 5.5) : Math.max(13, r * 6.2)),
     };
     if (solid.view === "unfold" && s.metrics.solid) {
       // Frame the whole net, looking down on it more steeply than on the solid.
@@ -425,10 +520,11 @@ export class SolidView extends View {
         this.root.remove(this.cubes);
         this.cubes.dispose();
       }
-      const side = solid.cubeUnit * 0.9;
+      const side = solid.cubeUnit * 0.94;
       this.cubes = new InstancedMesh(new BoxGeometry(side, side, side), this.cubeMat, Math.max(1, this.cubeInfo.count));
       this.cubes.frustumCulled = false;
       this.cubes.renderOrder = 1;
+      this.cubeMat.uniforms.uUnit.value = solid.cubeUnit;
       const m = new Matrix4();
       for (let i = 0; i < this.cubeInfo.count; i++) {
         m.makeTranslation(centres[i * 3], centres[i * 3 + 1], centres[i * 3 + 2]);
@@ -479,7 +575,8 @@ export class SolidView extends View {
       g.position.set(x - c[0], (own ? shapeCentre(own)[1] : 0) - c[1], 0);
       for (const [mat, order] of [
         [this.glassMats[0], 2],
-        [this.glassMats[1], 3],
+        [this.depthMat, 4.5],
+        [this.glassMats[1], 4.8],
       ] as const) {
         const mesh = new Mesh(geo, mat);
         mesh.frustumCulled = false;
@@ -488,7 +585,7 @@ export class SolidView extends View {
       }
       const em = new Mesh(edge, this.edgeMesh.material);
       em.frustumCulled = false;
-      em.renderOrder = 5;
+      em.renderOrder = 5.2;
       g.add(em);
       this.ghosts.add(g);
       const id = `solid:ghost:${i}`;
@@ -513,7 +610,7 @@ export class SolidView extends View {
     const sh = solid.shape;
     const specs: DimSpec[] = [];
     this.dimSpecs = specs;
-    if (!sh || !isClosedShape(sh) || s.ui.tool === "sketch") return;
+    if (!sh || !isClosedShape(sh) || DRAWING.has(s.ui.tool)) return;
     const h = solid.height;
     const c = shapeCentre(sh);
     const away = (p: P2, q: P2): P3 => {
@@ -651,7 +748,7 @@ export class SolidView extends View {
     const overlay = this.stage.overlay;
     const keep = new Set<string>();
     const ids = new Set(this.dimSpecs.map((d) => d.id));
-    if (solid.shape?.kind === "triangle" && s.ui.tool !== "sketch") ids.add("angleC");
+    if (solid.shape?.kind === "triangle" && !DRAWING.has(s.ui.tool)) ids.add("angleC");
     for (const id of ids) {
       const key = `solid:dim:${id}`;
       keep.add(key);
@@ -710,7 +807,7 @@ export class SolidView extends View {
 
     // Angle C: an arc at the first corner, or the square mark of a right angle.
     const sh = s.scene.solid.shape;
-    if (sh?.kind === "triangle" && s.ui.tool !== "sketch") {
+    if (sh?.kind === "triangle" && !DRAWING.has(s.ui.tool)) {
       const [p0, p1, p2] = sh.points as P2[];
       const a0 = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
       let a1 = Math.atan2(p2[1] - p0[1], p2[0] - p0[0]);
@@ -739,7 +836,32 @@ export class SolidView extends View {
     this.dimHotMesh.visible = hot.length > 0;
   }
 
+  private layoutLimb(s: State) {
+    const sh = s.scene.solid.shape;
+    const show = sh?.kind === "circle" && this.edgeMesh.visible && this.stage.rig.polar > 0.12;
+    this.limbMesh.visible = show;
+    if (!show || sh?.kind !== "circle") return;
+    const eye = this.stage.rig.camera.position;
+    const [dx, dy] = [eye.x - sh.cx, eye.y - sh.cy];
+    const far = Math.hypot(dx, dy);
+    if (far <= sh.r) {
+      this.limbMesh.visible = false;
+      return;
+    }
+    const toward = Math.atan2(dy, dx);
+    const spread = Math.acos(sh.r / far);
+    const h = s.scene.solid.height;
+    this.limb.set(
+      [toward + spread, toward - spread].flatMap((a) => {
+        const [x, y] = [sh.cx + sh.r * Math.cos(a), sh.cy + sh.r * Math.sin(a)];
+        return [x, y, 0, x, y, h];
+      }),
+      [0, 0, 0, 0],
+    );
+  }
+
   beforeRender(s: State) {
+    this.layoutLimb(s);
     this.buildDimSpecs(s);
     this.layoutDims(true);
   }
@@ -935,8 +1057,10 @@ export class SolidView extends View {
   }
 
   cancel() {
-    if (this.drag?.kind === "stroke") {
+    if (this.drag?.kind === "stroke" || this.drag?.kind === "draft") {
       this.strokePts = [];
+      this.draft = null;
+      this.stage.overlay.clear("solid:draft");
       this.stroke.set([]);
       this.strokeMesh.visible = false;
     }
@@ -975,8 +1099,23 @@ export class SolidView extends View {
       this.drag = { kind: "stroke", y0: p.y, v0: 0, wpp: this.stage.wpp };
       return true;
     }
+    if (DRAWING.has(s.ui.tool)) {
+      if (!p.ground) return true;
+      this.draftFrom = this.onGrid(p.ground, p.event.altKey);
+      this.draft = null;
+      this.drag = { kind: "draft", y0: p.y, v0: 0, wpp: this.stage.wpp };
+      return true;
+    }
     if (s.ui.armed) {
       this.pickAt(p, s);
+      return true;
+    }
+    if (s.ui.tool === "measure") {
+      const grip = this.grip(p, s);
+      if (!grip) return false;
+      if (this.held && !this.held.done) this.held = { a: this.held.a, b: grip.at, done: true };
+      else this.held = { a: grip.at, b: null, done: false };
+      this.layoutRule();
       return true;
     }
     if (s.ui.tool === "pull" && this.hitsModel(p, s)) {
@@ -1006,11 +1145,216 @@ export class SolidView extends View {
       this.stage.invalidate();
       return;
     }
+    if (d.kind === "draft") return this.drawDraft(p);
     this.dragTo(p.event.clientX, p.event.clientY, p.event.altKey);
+  }
+
+  hover(p: StagePointer, s: State) {
+    const tool = s.ui.tool;
+    if (tool === "measure") {
+      const grip = this.grip(p, s);
+      this.mark(grip);
+      if (this.held && !this.held.done && grip) {
+        this.held.b = grip.at;
+        this.layoutRule();
+      }
+    } else if (DRAWING.has(tool) && tool !== "sketch" && p.ground) {
+      const [x, y] = this.onGrid(p.ground, p.event.altKey);
+      this.mark({ at: new Vector3(x, y, 0), kind: "grid" });
+    }
+  }
+
+  // ------------------------------------------------- drafting and measuring --
+
+  private onGrid(g: Vector3, free: boolean): P2 {
+    return [this.snap(g.x, 1, free), this.snap(g.y, 1, free)];
+  }
+
+  /** A ring on the point the next click will take. */
+  private mark(grip: Grip | null) {
+    const overlay = this.stage.overlay;
+    if (!grip) return overlay.clear("solid:mark");
+    const el = overlay.ensure("solid:mark", () => {
+      const d = document.createElement("div");
+      d.className = "snapmark";
+      return d;
+    });
+    el.dataset.kind = grip.kind;
+    overlay.place("solid:mark", grip.at.x, grip.at.y, grip.at.z);
+    this.stage.invalidate();
+  }
+
+  /** The outline from where the drag began to where the pointer is now. */
+  private drawDraft(p: StagePointer) {
+    const s = this.state!;
+    if (!p.ground) return;
+    const [ax, ay] = this.draftFrom;
+    const free = p.event.altKey;
+    const unit = s.scene.solid.unit;
+    let label = "";
+    let pts: P2[] = [];
+    this.draft = null;
+    if (s.ui.tool === "rect") {
+      const [bx, by] = this.onGrid(p.ground, free);
+      let dx = bx - ax;
+      let dy = by - ay;
+      if (p.event.shiftKey) {
+        const side = Math.max(Math.abs(dx), Math.abs(dy));
+        dx = (dx < 0 ? -1 : 1) * side;
+        dy = (dy < 0 ? -1 : 1) * side;
+      }
+      const [w, d] = [Math.abs(dx), Math.abs(dy)];
+      const shape = { kind: "rectangle" as const, cx: ax + dx / 2, cy: ay + dy / 2, w, d, angle: 0 };
+      pts = rectCorners(shape);
+      if (w > 1e-6 && d > 1e-6) this.draft = shape;
+      label = `${short(w)} × ${short(d)} ${unit}`;
+    } else {
+      const r = this.snap(Math.hypot(p.ground.x - ax, p.ground.y - ay), 0.5, free);
+      if (s.ui.tool === "circle") {
+        pts = Array.from({ length: 72 }, (_, i) => [ax + r * Math.cos((i * Math.PI) / 36), ay + r * Math.sin((i * Math.PI) / 36)] as P2);
+        if (r > 1e-6) this.draft = { kind: "circle", cx: ax, cy: ay, r };
+      } else {
+        const turn = Math.atan2(p.ground.y - ay, p.ground.x - ax);
+        const rotation = s.ui.snap && !free ? (Math.round(turn / (Math.PI / 12)) * Math.PI) / 12 : turn;
+        const shape = { kind: "regular" as const, cx: ax, cy: ay, r, sides: s.ui.sides, rotation };
+        pts = regularCorners(shape);
+        if (r > 1e-6) this.draft = shape;
+      }
+      label = `r ${short(r)} ${unit}`;
+    }
+    this.stroke.path(pts.flatMap((q) => [q[0], q[1], 0]), true);
+    this.strokeMat.uniforms.uWidth.value = 2;
+    this.strokeMesh.visible = true;
+    const overlay = this.stage.overlay;
+    const el = overlay.ensure("solid:draft", () => {
+      const d = document.createElement("div");
+      d.className = "dim";
+      d.dataset.hot = "true";
+      return d;
+    });
+    el.textContent = label;
+    overlay.place("solid:draft", p.ground.x, p.ground.y, 0, 0, 30);
+    overlay.clear("solid:mark");
+    this.stage.invalidate();
+  }
+
+  /** What the measuring tool would take under the pointer, best first: corner, middle of an edge, edge, face, grid. */
+  private grip(p: StagePointer, s: State): Grip | null {
+    const solid = s.scene.solid;
+    const sh = solid.shape;
+    const near = (at: Vector3) => {
+      const q = this.stage.project(at);
+      return q.behind ? Infinity : Math.hypot(q.x - p.x, q.y - p.y);
+    };
+    if (sh && isClosedShape(sh)) {
+      const c = shapeCentre(sh);
+      let plan: P2[] = [];
+      if (sh.kind === "rectangle") plan = rectCorners(sh);
+      else if (sh.kind === "regular") plan = regularCorners(sh);
+      else if (sh.kind === "circle") plan = [0, 1, 2, 3].map((i) => [sh.cx + sh.r * Math.cos((i * Math.PI) / 2), sh.cy + sh.r * Math.sin((i * Math.PI) / 2)] as P2);
+      else if (sh.kind === "triangle" || sh.kind === "polygon") plan = sh.points as P2[];
+      const levels = solid.height > 0 ? [solid.height, 0] : [0];
+      const pickNearest = (points: Vector3[], reach: number) => {
+        let best: Vector3 | null = null;
+        let d = reach;
+        for (const v of points) {
+          const k = near(v);
+          if (k < d) {
+            d = k;
+            best = v;
+          }
+        }
+        return best;
+      };
+      const corner = pickNearest(levels.flatMap((z) => [...plan, c].map((q) => new Vector3(q[0], q[1], z))), 16);
+      if (corner) return { at: corner, kind: "corner" };
+      const edges = measureEdges(solid);
+      const middle = pickNearest(edges.map((e) => new Vector3(...e.a).add(new Vector3(...e.b)).multiplyScalar(0.5)), 13);
+      if (middle) return { at: middle, kind: "middle" };
+      let best: Vector3 | null = null;
+      let reach = 10;
+      for (const e of edges) {
+        const [a, b] = [new Vector3(...e.a), new Vector3(...e.b)];
+        const [pa, pb] = [this.stage.project(a), this.stage.project(b)];
+        const [dx, dy] = [pb.x - pa.x, pb.y - pa.y];
+        const t = Math.max(0, Math.min(1, ((p.x - pa.x) * dx + (p.y - pa.y) * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(p.x - pa.x - dx * t, p.y - pa.y - dy * t);
+        if (d < reach) {
+          reach = d;
+          best = a.lerp(b, t);
+        }
+      }
+      if (best) return { at: best, kind: "edge" };
+      if (s.metrics.solid && this.glassFront.visible) {
+        this.stage.raycaster.set(p.ray.origin, p.ray.direction);
+        const hit = this.stage.raycaster.intersectObject(this.glassFront, false)[0];
+        if (hit) return { at: hit.point.clone(), kind: "face" };
+      }
+    }
+    if (!p.ground) return null;
+    const [x, y] = this.onGrid(p.ground, p.event.altKey);
+    return { at: new Vector3(x, y, 0), kind: "grid" };
+  }
+
+  private layoutRule() {
+    const overlay = this.stage.overlay;
+    const h = this.held;
+    const on = !!h?.b && h.a.distanceTo(h.b) > 1e-6;
+    this.ruleMesh.visible = this.ruleStepMesh.visible = on;
+    this.stage.invalidate();
+    if (!h?.b || !on) return overlay.clear("solid:rule");
+    const { a, b } = h;
+    this.rule.set([...a.toArray(), ...b.toArray()]);
+    const d = b.clone().sub(a);
+    const steps: number[] = [];
+    if ([d.x, d.y, d.z].filter((v) => Math.abs(v) > 1e-6).length > 1) {
+      const corner = a.clone();
+      for (const axis of ["x", "y", "z"] as const) {
+        if (Math.abs(d[axis]) < 1e-6) continue;
+        const next = corner.clone();
+        next[axis] = b[axis];
+        steps.push(...corner.toArray(), ...next.toArray());
+        corner.copy(next);
+      }
+    }
+    this.ruleSteps.set(steps);
+    this.ruleStepMesh.visible = steps.length > 0;
+    const el = overlay.ensure("solid:rule", () => {
+      const div = document.createElement("div");
+      div.className = "dim rule";
+      div.dataset.hot = "true";
+      div.dataset.testid = "rule";
+      div.append(document.createElement("b"), document.createElement("span"));
+      return div;
+    });
+    const unit = this.state!.scene.solid.unit;
+    (el.children[0] as HTMLElement).textContent = `${fixed(d.length())} ${unit}`;
+    (el.children[1] as HTMLElement).textContent = steps.length ? `Δx ${short(d.x)}  Δy ${short(d.y)}  Δz ${short(d.z)}` : "";
+    const mid = a.clone().lerp(b, 0.5);
+    overlay.place("solid:rule", mid.x, mid.y, mid.z, 0, -28);
+  }
+
+  /** Put away the marker and the measuring line. */
+  private dropAids() {
+    this.held = null;
+    this.stage.overlay.clear("solid:mark");
+    this.layoutRule();
   }
 
   pointerUp(_p: StagePointer, s: State) {
     const d = this.drag;
+    if (d?.kind === "draft") {
+      const shape = this.draft;
+      this.drag = null;
+      this.draft = null;
+      this.stroke.set([]);
+      this.strokeMesh.visible = false;
+      this.stage.overlay.clear("solid:draft");
+      this.stage.invalidate();
+      if (shape) actions.drawShape(shape);
+      else actions.notify("Press, drag and let go to size the shape.");
+      return;
+    }
     if (d?.kind === "stroke") {
       this.drag = null;
       const pts = this.strokePts;
@@ -1100,6 +1444,10 @@ export class SolidView extends View {
     this.dims.dispose();
     this.dimsHot.dispose();
     this.stroke.dispose();
+    this.limb.dispose();
+    this.rule.dispose();
+    this.ruleSteps.dispose();
+    this.shadow.dispose();
     this.cubes?.dispose();
     this.stage.scene.remove(this.root);
   }
