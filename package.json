@@ -1,0 +1,12 @@
+{
+  "name": "forma",
+  "private": true,
+  "description": "Sketch a shape, pull it into 3D and bind live equations to it.",
+  "scripts": {
+    "wasm": "bash scripts/build-wasm.sh",
+    "test:core": "cargo test -p forma-core",
+    "dev": "npm --prefix apps/web run dev",
+    "build": "npm --prefix apps/web run build",
+    "test:e2e": "npm --prefix apps/web run test:e2e"
+  }
+}
