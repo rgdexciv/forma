@@ -4,7 +4,7 @@
 import { Group as Group3, Mesh, Plane, Vector3 } from "three";
 import { fixed, short } from "@/lib/format";
 import { actions, type State } from "@/store/store";
-import { addMember, addNode, cycleSupport, moveNode, removeMember, removeNode, toggleLoad, trussModel } from "@/store/truss";
+import { addMember, addNode, cycleSupport, moveNode, removeMember, removeNode, sagScale, toggleLoad, trussModel } from "@/store/truss";
 import type { TrussScene } from "@/store/scene";
 import { Group, type TrussResult } from "@/wasm/forma";
 import { JsRibbon, RIBBON, WasmGeometry } from "../buffers";
@@ -26,6 +26,9 @@ export class TrussView extends View {
   private loadMesh: Mesh;
   private reactions = new JsRibbon();
   private reactionMesh: Mesh;
+  /** The loaded shape, with its movement magnified until it can be seen. */
+  private sag = new JsRibbon();
+  private sagMesh: Mesh;
   private result: TrussResult | null = null;
   private state: State | null = null;
   private dragNode: number | null = null;
@@ -37,10 +40,11 @@ export class TrussView extends View {
     this.root.visible = false;
     stage.scene.add(this.root);
     this.members = new WasmGeometry(stage.core, Group.Truss, RIBBON);
-    this.memberMesh = new Mesh(this.members.geometry, stage.lineMaterial("ink2", 4.5, "heat"));
+    this.memberMesh = new Mesh(this.members.geometry, stage.lineMaterial("ink2", 7, "heat"));
+    this.sagMesh = new Mesh(this.sag.geometry, stage.lineMaterial("ink", 1.6, "plain", { dash: 9, opacity: 0.8 }));
     this.loadMesh = new Mesh(this.loads.geometry, stage.lineMaterial("amber", 2.5));
     this.reactionMesh = new Mesh(this.reactions.geometry, stage.lineMaterial("ink2", 2));
-    [this.memberMesh, this.reactionMesh, this.loadMesh].forEach((m, i) => {
+    [this.memberMesh, this.reactionMesh, this.loadMesh, this.sagMesh].forEach((m, i) => {
       m.frustumCulled = false;
       m.renderOrder = 3 + i;
       this.root.add(m);
@@ -69,10 +73,21 @@ export class TrussView extends View {
       this.members.sync();
     }
     this.memberMesh.visible = tr.members.length > 0;
+    this.syncSag(s);
     this.syncNodes(s);
     this.syncLabels(s);
     this.layoutArrows();
     this.stage.renderer.domElement.style.cursor = s.ui.tool === "node" ? "crosshair" : "";
+  }
+
+  private syncSag(s: State) {
+    const tr = s.scene.truss;
+    const d = this.result?.ok ? this.result.displacements : undefined;
+    const k = d ? sagScale(tr, d) : 0;
+    this.sagMesh.visible = s.ui.layers.deflection && k > 0;
+    if (!this.sagMesh.visible || !d) return;
+    const at = (i: number) => tr.nodes[i].map((v, a) => v + d[i][a] * k);
+    this.sag.set(tr.members.flatMap(([a, b]) => [...at(a), ...at(b)]));
   }
 
   // ---------------------------------------------------------------- nodes --
@@ -235,7 +250,8 @@ export class TrussView extends View {
     tr.members.forEach(([a, b], i) => {
       const p = tr.nodes[a];
       const q = tr.nodes[b];
-      if (!p || !q) return;
+      const picked = s.ui.trussPick?.kind === "member" && s.ui.trussPick.index === i;
+      if (!p || !q || (!s.ui.layers.forces && !picked && s.ui.tool !== "erase")) return;
       const id = `truss:m:${i}`;
       const el = overlay.ensure(id, () => {
         const btn = document.createElement("button");
@@ -368,11 +384,55 @@ export class TrussView extends View {
 
   beforeRender() {
     this.layoutArrows();
+    this.thinLabels();
+  }
+
+  /** A force label needs room on its member. Where there is none, it steps aside until you zoom in or pick it. */
+  private thinLabels() {
+    const s = this.state;
+    if (!s) return;
+    const { nodes, members } = s.scene.truss;
+    members.forEach(([a, b], i) => {
+      const el = this.stage.overlay.get(`truss:m:${i}`);
+      if (!el || !nodes[a] || !nodes[b]) return;
+      const p = this.stage.project(new Vector3(...nodes[a]));
+      const q = this.stage.project(new Vector3(...nodes[b]));
+      const picked = s.ui.trussPick?.kind === "member" && s.ui.trussPick.index === i;
+      const room = picked || Math.hypot(p.x - q.x, p.y - q.y) > 78;
+      el.style.opacity = room ? "" : "0";
+      el.style.pointerEvents = room ? "" : "none";
+    });
+  }
+
+  /** The member drawn under a canvas position, if any. */
+  private memberAt(x: number, y: number, tr: TrussScene): number | null {
+    let best: number | null = null;
+    let reach = 10;
+    tr.members.forEach(([a, b], i) => {
+      const p = this.stage.project(new Vector3(...tr.nodes[a]));
+      const q = this.stage.project(new Vector3(...tr.nodes[b]));
+      const [dx, dy] = [q.x - p.x, q.y - p.y];
+      const t = Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(x - p.x - dx * t, y - p.y - dy * t);
+      if (d < reach) {
+        reach = d;
+        best = i;
+      }
+    });
+    return best;
   }
 
   pointerDown(p: StagePointer, s: State): boolean {
-    if (p.event.button !== 0 || s.ui.tool !== "node") return false;
+    if (p.event.button !== 0) return false;
     const tr = s.scene.truss;
+    if (s.ui.tool === "select" || s.ui.tool === "erase") {
+      const hit = this.memberAt(p.x, p.y, tr);
+      if (hit === null) return false;
+      if (s.ui.tool === "erase") this.edit("Remove member", (t) => removeMember(t, hit));
+      else actions.setUI({ trussPick: { kind: "member", index: hit } });
+      return true;
+    }
+    if (s.ui.tool !== "node") return false;
     const snap = (v: number) => (s.ui.snap ? Math.round(v / STEP) * STEP + 0 : v);
     const hit = tr.space ? p.ground : p.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), 0), new Vector3());
     if (!hit) return true;
@@ -395,13 +455,14 @@ export class TrussView extends View {
     }
     const centre = lo.clone().add(hi).multiplyScalar(0.5);
     const span = Math.max(hi.x - lo.x, hi.z - lo.z, hi.y - lo.y, 4);
-    this.stage.rig.to({ ...(tr.space ? ISO : FRONT), target: centre, dist: this.stage.fit(span * 2.7 + 10) }, animate ? 1.1 : 0);
+    this.stage.rig.to({ ...(tr.space ? ISO : FRONT), target: centre, dist: this.stage.fit(span * 1.85 + 7) }, animate ? 1.1 : 0);
   }
 
   dispose() {
     this.members.dispose();
     this.loads.dispose();
     this.reactions.dispose();
+    this.sag.dispose();
     this.stage.scene.remove(this.root);
   }
 }

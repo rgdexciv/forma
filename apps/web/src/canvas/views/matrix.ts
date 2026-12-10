@@ -1,7 +1,8 @@
 // The matrix bench: a 3x3 matrix deforms the lattice and a solid, blended in
-// from the identity. Eigenvectors show as amber axes that never turn.
+// from the identity. Eigenvectors show as amber axes that never turn, and the
+// unit sphere can be shown as the ellipsoid it becomes.
 
-import { Group as Group3, LineBasicMaterial, LineSegments, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial, SRGBColorSpace, Vector3 } from "three";
+import { Group as Group3, LineBasicMaterial, LineSegments, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial, SphereGeometry, SRGBColorSpace, Vector3 } from "three";
 import { fixed } from "@/lib/format";
 import { applySolid, type State } from "@/store/store";
 import { Chan, Group } from "@/wasm/forma";
@@ -21,7 +22,8 @@ export class MatrixView extends View {
   private reference: LineSegments;
   private latticeMat = new LineBasicMaterial({ transparent: true, opacity: 0.34 });
   private referenceMat = new LineBasicMaterial({ transparent: true, opacity: 0.12 });
-  private glass: Mesh[];
+  private glass: ShaderMaterial[];
+  private sphere: Mesh;
   private edgeMesh: Mesh;
   private basis = new JsRibbon();
   private basisMesh: Mesh;
@@ -42,21 +44,28 @@ export class MatrixView extends View {
 
     this.reference = new LineSegments(new BufferGeometry(), this.referenceMat);
     this.latticeMesh = new LineSegments(this.lattice.geometry, this.latticeMat);
-    const back = new Mesh(this.warp.geometry, stage.glassMaterial(true));
-    const front = new Mesh(this.warp.geometry, stage.glassMaterial(false));
+    this.glass = [stage.glassMaterial(true, 0.26), stage.glassMaterial(false, 0.26)];
+    const back = new Mesh(this.warp.geometry, this.glass[0]);
+    const front = new Mesh(this.warp.geometry, this.glass[1]);
+    const depth = new Mesh(this.warp.geometry, stage.depthMaterial());
+    const hidden = new Mesh(this.warpEdges.geometry, stage.lineMaterial("ink2", 1.1, "plain", { depth: "hidden", opacity: 0.6, dash: 7 }));
     back.renderOrder = 2;
     front.renderOrder = 3;
-    this.glass = [back, front];
-    this.edgeMesh = new Mesh(this.warpEdges.geometry, stage.lineMaterial("ink", 1.5));
+    depth.renderOrder = 4;
+    hidden.renderOrder = 5;
+    this.edgeMesh = new Mesh(this.warpEdges.geometry, stage.lineMaterial("ink", 1.6, "plain", { depth: "front" }));
     this.edgeMesh.renderOrder = 5;
+    this.sphere = new Mesh(new SphereGeometry(1, 64, 40), stage.shellMaterial("glass", 0.8));
+    this.sphere.matrixAutoUpdate = false;
+    this.sphere.renderOrder = 5.5;
     this.basisMesh = new Mesh(this.basis.geometry, stage.lineMaterial("ink", 3));
     this.basisMesh.renderOrder = 6;
-    this.glowMat = stage.lineMaterial("amber", 11, "plain", { opacity: 0.22 });
+    this.glowMat = stage.lineMaterial("amber", 22, "plain", { opacity: 0.5, soft: true });
     this.glowMesh = new Mesh(this.eigen.geometry, this.glowMat);
     this.glowMesh.renderOrder = 7;
     this.eigenMesh = new Mesh(this.eigen.geometry, stage.lineMaterial("amber", 2.5));
     this.eigenMesh.renderOrder = 8;
-    for (const o of [this.reference, this.latticeMesh, back, front, this.edgeMesh, this.basisMesh, this.glowMesh, this.eigenMesh]) {
+    for (const o of [this.reference, this.latticeMesh, back, front, depth, hidden, this.sphere, this.edgeMesh, this.basisMesh, this.glowMesh, this.eigenMesh]) {
       o.frustumCulled = false;
       this.root.add(o);
     }
@@ -122,6 +131,11 @@ export class MatrixView extends View {
       cols.flatMap((c) => [0, 0, 0, c[0], c[1], c[2]]),
       [0, 0, 0, 0, 0, 0],
     );
+    this.sphere.matrix.set(b[0], b[1], b[2], 0, b[3], b[4], b[5], 0, b[6], b[7], b[8], 0, 0, 0, 0, 1);
+    this.sphere.visible = s.ui.layers.sphere;
+    this.latticeMesh.visible = this.reference.visible = s.ui.layers.lattice;
+    const style = s.ui.style;
+    for (const g of this.glass) g.uniforms.uStyle.value.set(style === "glass" ? 1 : 0, style === "clay" ? 1 : 0, style === "xray" ? 1 : 0);
     const overlay = this.stage.overlay;
     const keep = new Set<string>();
     const names = ["î", "ĵ", "k̂"];
