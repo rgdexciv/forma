@@ -1,11 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { Barlow, STIX_Two_Text } from "next/font/google";
+import { Instrument_Sans, STIX_Two_Text } from "next/font/google";
 import "./globals.css";
 
-// Barlow: the lettering of engineering plates and signage, for the instrument's chrome.
-const barlow = Barlow({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-barlow", display: "swap" });
+// Instrument Sans for all the chrome: even, quiet, and its figures keep one width
+// without turning into typewriter digits, so readings can change under the hand.
+const sans = Instrument_Sans({ subsets: ["latin"], variable: "--font-instrument", display: "swap" });
 // STIX Two: the face of typeset mathematics, for every variable and equation.
-const stix = STIX_Two_Text({ subsets: ["latin"], weight: ["400", "500"], style: ["normal", "italic"], variable: "--font-stix", display: "swap" });
+const stix = STIX_Two_Text({ subsets: ["latin", "greek"], weight: ["400", "500"], style: ["normal", "italic"], variable: "--font-stix", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Forma",
@@ -26,7 +27,7 @@ const themeScript = `try{var t=localStorage.getItem('forma-theme');if(t!=='light
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${barlow.variable} ${stix.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${stix.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
