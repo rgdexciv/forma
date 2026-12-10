@@ -23,6 +23,16 @@ export function trussModel(tr: TrussScene, t: number, core: Core) {
   };
 }
 
+/** How far the drawing magnifies movement: a round factor that makes the largest one about a twelfth of the span. */
+export function sagScale(tr: TrussScene, moves: [number, number, number][]): number {
+  const worst = Math.max(0, ...moves.map((d) => Math.hypot(...d)));
+  if (worst < 1e-9) return 0;
+  const size = [0, 1, 2].map((a) => Math.max(...tr.nodes.map((n) => n[a])) - Math.min(...tr.nodes.map((n) => n[a])));
+  const raw = Math.max(1, ...size) / 12 / worst;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  return ([5, 2, 1].find((m) => m * pow <= raw) ?? 1) * pow;
+}
+
 export function moveNode(tr: TrussScene, i: number, to: [number, number, number]): TrussScene {
   return { ...tr, nodes: tr.nodes.map((n, k) => (k === i ? to : n)) };
 }

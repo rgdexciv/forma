@@ -186,15 +186,6 @@ export class Core {
     return hit;
   }
 
-  /** Time one cold parse of `src`, in microseconds. */
-  parseMicros(src: string): number {
-    // A trailing space makes a new cache key without changing the meaning.
-    const probe = src + " ".repeat(1 + (performance.now() % 7 | 0));
-    const t0 = performance.now();
-    this.engine.parse(probe);
-    return (performance.now() - t0) * 1000;
-  }
-
   evaluate(src: string, vars: Record<string, number>, side: 0 | 1 = 0): number {
     const names = Object.keys(vars);
     return this.engine.evaluate(src, names.join(","), Float64Array.from(names.map((n) => vars[n])), side);

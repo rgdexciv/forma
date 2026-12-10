@@ -13,7 +13,13 @@ import { fetchScene, importHostKey, joinRoom, makeHostKeys, publishScene, secure
 import { emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
 import { buildLink, clearLink, decodeScene, encodeScene, forkScene, readLink } from "./share";
 
-export type Tool = "select" | "sketch" | "pull" | "orbit" | "node" | "member" | "support" | "load" | "erase";
+export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "measure" | "orbit" | "node" | "member" | "support" | "load" | "erase";
+
+/** Tools that draw a new outline on the table. */
+export const DRAWING: ReadonlySet<Tool> = new Set<Tool>(["sketch", "rect", "circle", "ngon"]);
+
+/** Optional parts of each bench's drawing that can be shown or hidden. */
+export type Layer = "contours" | "mesh" | "floor" | "tangent" | "darts" | "flow" | "lattice" | "sphere" | "forces" | "deflection";
 
 export interface Submission {
   from: string;
@@ -33,6 +39,17 @@ export interface UI {
   tool: Tool;
   snap: boolean;
   theme: "light" | "dark";
+  /** How the solid is drawn. */
+  style: "glass" | "clay" | "xray";
+  /** Parallel projection instead of perspective. */
+  parallel: boolean;
+  /** Sides of the next regular polygon. */
+  sides: number;
+  layers: Record<Layer, boolean>;
+  inspector: boolean;
+  palette: boolean;
+  /** Playback rate of the timeline. */
+  rate: number;
   /** A variable chip waiting for a click on the model. */
   armed: { eq: string; name: string } | null;
   /** Measure highlighted on the model. */
@@ -105,6 +122,13 @@ const initialUI: UI = {
   tool: "sketch",
   snap: true,
   theme: "light",
+  style: "glass",
+  parallel: false,
+  sides: 6,
+  layers: { contours: true, mesh: true, floor: true, tangent: false, darts: true, flow: true, lattice: true, sphere: false, forces: true, deflection: false },
+  inspector: true,
+  palette: false,
+  rate: 1,
   armed: null,
   hot: null,
   hotChip: null,
@@ -162,7 +186,15 @@ export const getCore = () => core;
 export function applySolid(s: SolidScene): Metrics {
   if (s.shape && isClosedShape(s.shape) && core.setShape(s.shape)) {
     core.engine.extrude(s.height);
-    return core.metrics();
+    const m = core.metrics();
+    if (s.shape.kind !== "circle") return m;
+    // The engine draws a circle as a fine polygon, which measures slightly small.
+    // A circle's own measures are known exactly: report those.
+    const { r } = s.shape;
+    const base = Math.PI * r * r;
+    const rim = 2 * Math.PI * r;
+    const h = m.solid ? s.height : 0;
+    return { ...m, base_area: base, base_perimeter: rim, volume: base * h, lateral_area: rim * h, surface_area: m.solid ? 2 * base + rim * h : m.surface_area };
   }
   core.engine.extrude(0);
   return EMPTY_METRICS;
@@ -492,6 +524,19 @@ export const actions = {
   setUI: ui,
   notify,
 
+  toggleLayer(id: Layer) {
+    const on = get().ui.layers;
+    ui({ layers: { ...on, [id]: !on[id] } });
+  },
+
+  /** A ready-made outline, already pulled up, for a first model without drawing. */
+  startFrom(shape: ShapeJson, height: number) {
+    actions.drawShape(shape);
+    actions.setMeasure("height", height, { label: "Pull height" });
+    actions.seal();
+    ui({ tool: "select", frameRev: get().ui.frameRev + 1, frameIso: true });
+  },
+
   setTheme(theme: "light" | "dark") {
     const root = document.documentElement;
     root.classList.add("theme-switching");
@@ -593,11 +638,12 @@ export const actions = {
   },
 
   setSolidView(view: SolidScene["view"]) {
+    const before = get().scene.solid.view;
     mutateSolid((s) => ({ ...s, view: s.view === view ? "none" : view, unfold: view === "unfold" && s.view !== "unfold" ? 0 : s.unfold }), { label: "Change view" });
     const now = get().scene.solid.view;
     if (now === "unfold") actions.animateUnfold(1);
     // The net needs far more room than the solid: reframe on the way in and out.
-    if (now === "unfold" || view === "unfold") ui({ frameRev: get().ui.frameRev + 1, frameIso: true });
+    if (now === "unfold" || before === "unfold") ui({ frameRev: get().ui.frameRev + 1, frameIso: true });
   },
 
   animateUnfold(to: number) {
