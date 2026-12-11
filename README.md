@@ -46,7 +46,7 @@ Shapes in four and more dimensions turn in their own space and are projected liv
 
 **Math Atlas**: 40 formulas across arithmetic, geometry, trigonometry, calculus, linear algebra, differential equations, probability and statistics, and engineering mechanics. Each lists its variables, units, assumptions and worked steps, and loads an interactive model.
 
-**Classroom**: presentation mode, hidden answers, step-by-step working, prediction polls, and freeze-and-fork. An instructor freezes a scene and shares a link; each student gets an independent copy and can send it back for side-by-side comparison.
+**Teach** (`T`): build a lesson as a ladder of steps on one workspace, each with an optional question and the option to hide values so the class predicts first. Next glides the model from one step to the next. A clean stage shows only the model, the question and its values, for the big screen; the arrow keys and a presentation clicker's page keys step through. A phone or tablet becomes the remote: scan the code on the big screen and it turns the model (all the way round, including the bottom), changes its size, steps the lesson and reveals values. Presentation mode, hidden values and step-by-step working stay one switch away.
 
 ## How it is built
 
@@ -67,10 +67,9 @@ apps/web                 TypeScript. Next.js, Three.js, GSAP, Tailwind.
   src/shaders            GLSL: studio lighting, drafting grid, refracting glass, ground shadow,
                          constant-width lines (plain, ink reveal, stress), surface map, flow
   src/canvas             stage, camera rig, shadow, HTML overlay, one view per bench
-  src/store              scene graph, actions, IndexedDB, share links, classroom rooms
+  src/store              scene graph, actions, IndexedDB, share links, lessons and the remote's stage side
   src/components         tool palette and glyphs, inspector panels, typesetting, plots,
-                         command list, Atlas, Classroom
-supabase/migrations      optional table for stored classroom scenes
+                         command list, Atlas, shape library, Teach, the phone remote
 ```
 
 The engine owns its vertex, index and scalar buffers. The browser reads them as typed-array views directly on WebAssembly memory, so a drag rewrites a buffer in place and the GPU upload is the only copy. Small structured answers (measures, solver results) cross as JSON.
@@ -108,29 +107,24 @@ The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change).
 1. **Double-volume**: draw a rectangle, set 4 cm x 3 cm, extrude to 5 cm (V = 60), drag to 10 cm (V = 120, base area 12), lock `w` and `d`, enter V = 96, and the height solves to 8.00 cm.
 2. **Truss load**: build a triangle truss with a pin, a roller and a downward load, drag the apex down, and compression and the heatmap rise to peak red.
 
-## Classroom sync
+## The phone remote
 
-With no configuration, share links carry the whole scene and work on any device; live answers and polls reach other tabs of the same browser.
-
-To connect a class across devices, create a Supabase project, enable anonymous sign-ins, run `supabase/migrations/0001_scenes.sql`, and copy `apps/web/.env.example` to `.env.local` with the project URL and anon key. This path is implemented but has not been run against a live project yet.
+There is no server of Forma's own and nothing is stored. The big screen and the phone connect directly over WebRTC. A public PeerJS server only introduces them for the first second (both devices need the internet for that); after that the commands go device to device. If a school network blocks direct links between devices, mirror a tablet to the screen instead.
 
 ## What is trusted
 
 Nothing that arrives from outside.
 
 - **Scenes** from links, storage and other people are rebuilt field by field with type and range checks. A link is refused if it is larger than 512 KB after inflation, and inflation stops at that size.
-- **Room messages.** Anyone holding a room link can put bytes on the channel. Messages that change what students see (a new frozen scene, a poll, a reveal) are signed by the instructor with an ECDSA P-256 key made for that room; the public key travels in the link. Students ignore unsigned, altered and replayed messages.
-- **Stored scenes.** The Supabase table cannot be listed or read directly. A link fetches exactly one scene by its unguessable id through one database function.
-
-Known limit: students are anonymous, so a poll counts one vote per connection, and a student who forges several connections can cast several votes. Poll results are a prediction prompt, not a record.
+- **Remote commands.** The code on the big screen holds a random address and a one-time 128-bit key. The screen drops any remote whose first message is not that key, and after that obeys only a fixed list of commands (turn, zoom, view, a known dimension or shape setting, step, hide, stage, play), with every number clamped. A remote can never send a scene. A new code is made each time the remote starts.
 
 ## Keyboard
 
-`Ctrl+K` or `/` opens the command list. `L` opens the shape library (on the truss bench `L` is the load tool). `Ctrl+Z` / `Ctrl+Y` undo and redo. `Esc` cancels.
+`Ctrl+K` or `/` opens the command list. `L` opens the shape library (on the truss bench `L` is the load tool). `T` opens Teach. On a clean stage, the arrow keys and Page Up/Down step the lesson and `Esc` leaves. `Ctrl+Z` / `Ctrl+Y` undo and redo. `Esc` cancels.
 
 - Solid: `S` sketch, `R` rectangle, `C` circle, `G` polygon, `V` select, `P` pull, `M` measure, `O` orbit.
 - Truss: `V` select, `J` joint, `M` member, `U` support, `L` load, `E` erase, `O` orbit.
-- View: `0` 3D, `1` top, `2` front, `3` right, `5` perspective or parallel, `F` frame, `\` inspector, `A` Atlas.
+- View: `0` 3D, `1` top, `2` front, `3` right, `4` bottom, `5` perspective or parallel, `F` frame, `\` inspector, `A` Atlas.
 
 Every drag handle also moves with the arrow keys.
 

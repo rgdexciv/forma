@@ -2,7 +2,7 @@
 export const bus = new EventTarget();
 export const emit = (name: "descend" | "frame") => bus.dispatchEvent(new Event(name));
 
-export type Viewpoint = "iso" | "top" | "front" | "right" | "back" | "left";
+export type Viewpoint = "iso" | "top" | "front" | "right" | "back" | "left" | "bottom";
 
 /** What the chrome may ask of the canvas. */
 export interface CanvasApi {

@@ -91,7 +91,7 @@ export async function copyLink(): Promise<boolean> {
     actions.notify("Link copied. Whoever opens it gets their own copy of this workspace.");
     return true;
   } catch {
-    actions.notify("The browser did not allow copying. Use Classroom to get the link as text.", "warn");
+    actions.notify("The browser did not allow copying the link.", "warn");
     return false;
   }
 }

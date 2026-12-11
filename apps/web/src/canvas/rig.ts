@@ -18,7 +18,10 @@ export interface Pose {
 }
 
 const MIN_POLAR = 1e-4;
+/** Side views stop just above the table. */
 const MAX_POLAR = Math.PI / 2 - 0.02;
+/** Free orbit goes all the way round, under the table to look at the bottom. */
+const LOW_POLAR = Math.PI - 1e-4;
 const FOV = 35;
 const LONG_FOV = 1.6;
 const HALF_TAN = Math.tan((FOV * Math.PI) / 360);
@@ -29,6 +32,7 @@ export const FRONT = { az: -Math.PI / 2, polar: MAX_POLAR };
 export const RIGHT = { az: 0, polar: MAX_POLAR };
 export const BACK = { az: Math.PI / 2, polar: MAX_POLAR };
 export const LEFT = { az: Math.PI, polar: MAX_POLAR };
+export const BOTTOM = { az: -Math.PI / 2, polar: LOW_POLAR };
 
 export class Rig {
   readonly camera = new PerspectiveCamera(FOV, 1, 0.1, 4000);
@@ -89,7 +93,7 @@ export class Rig {
     this.spin.polar += (dp / dt - this.spin.polar) * k;
     this.spin.at = now;
     this.az += da;
-    this.polar = clamp(this.polar + dp, MIN_POLAR, MAX_POLAR);
+    this.polar = clamp(this.polar + dp, MIN_POLAR, LOW_POLAR);
     this.apply();
   }
 
@@ -147,7 +151,7 @@ export class Rig {
     if (this.spin.free) {
       const s = this.spin;
       this.az += s.az * dt;
-      this.polar = clamp(this.polar + s.polar * dt, MIN_POLAR, MAX_POLAR);
+      this.polar = clamp(this.polar + s.polar * dt, MIN_POLAR, LOW_POLAR);
       const drag = Math.exp(-dt * 5.2);
       s.az *= drag;
       s.polar *= drag;
@@ -198,7 +202,7 @@ export class Rig {
     while (az - from.az < -Math.PI) az += 2 * Math.PI;
     const end = {
       az,
-      polar: clamp(pose.polar ?? this.polar, MIN_POLAR, MAX_POLAR),
+      polar: clamp(pose.polar ?? this.polar, MIN_POLAR, LOW_POLAR),
       dist: pose.dist ?? this.dist,
       x: pose.target?.x ?? this.target.x,
       y: pose.target?.y ?? this.target.y,

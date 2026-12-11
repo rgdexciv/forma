@@ -50,6 +50,7 @@ function useCommands(): Command[] {
       ["right", "Right view", "3"],
       ["back", "Back view", ""],
       ["left", "Left view", ""],
+      ["bottom", "Bottom view", "4"],
     ];
     out.push({ id: "frame", group: "View", name: "Frame the model", key: "F", words: "zoom fit centre center", run: () => emit("frame") });
     for (const [v, name, key] of views) out.push({ id: `view-${v}`, group: "View", name, key: key || undefined, words: "camera isometric elevation plan", run: () => canvas()?.lookFrom(v) });
@@ -73,8 +74,9 @@ function useCommands(): Command[] {
       out.push({ id: "stl", group: "Workspace", name: "Export for 3D printing", words: "stl mesh save", run: exportStl });
       out.push({ id: "net", group: "Workspace", name: "Export the net to print and fold", words: "svg paper template save", run: exportNet });
     } else if (printable) out.push({ id: "stl", group: "Workspace", name: "Export for 3D printing", words: "stl mesh save", run: exportStl });
-    out.push({ id: "library", group: "Workspace", name: "Open the shape library", words: "shapes polyhedra curves fractals catalogue", key: "L", run: () => actions.setUI({ library: true, atlas: false, classroom: false }) });
-    out.push({ id: "classroom", group: "Workspace", name: "Open Classroom", words: "students poll freeze teach", run: () => actions.setUI({ classroom: true, atlas: false }) });
+    out.push({ id: "library", group: "Workspace", name: "Open the shape library", words: "shapes polyhedra curves fractals catalogue", key: "L", run: () => actions.setUI({ library: true, atlas: false, teach: false }) });
+    out.push({ id: "teach", group: "Workspace", name: "Teach", words: "lesson steps stage present projector phone remote class", key: "T", run: () => actions.setUI({ teach: true, atlas: false, library: false }) });
+    out.push({ id: "stage", group: "View", name: "Clean stage", words: "projector present big screen fullscreen", run: () => actions.setUI({ stage: true }) });
     return out;
   }, [mode, solid, hist, ui, printable]);
 }

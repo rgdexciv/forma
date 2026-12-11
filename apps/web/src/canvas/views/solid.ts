@@ -22,7 +22,7 @@ import { deg, fixed, rad, reducedMotion, short } from "@/lib/format";
 import { cubeFragment, cubeVertex } from "@/shaders/cubes";
 import { isClosedShape, isDrivable, measureUnit, measureValue, MEASURES, shapeCentre, shapeExtent, measureAnchor } from "@/store/measures";
 import type { MeasureId, SolidScene } from "@/store/scene";
-import { actions, applySolid, DRAWING, type State } from "@/store/store";
+import { actions, DRAWING, type State } from "@/store/store";
 import { Chan, Group, type ShapeJson } from "@/wasm/forma";
 import { FLAT, JsRibbon, MESH, RIBBON, WasmGeometry } from "../buffers";
 import { ISO, TOP } from "../rig";
@@ -176,7 +176,6 @@ export class SolidView extends View {
   private shadow: GroundShadow;
   private styleName = "glass";
   private cubeInfo = { count: 0, per_layer: 0, layers: 0 };
-  private ghosts = new Group3();
 
   private dims = new JsRibbon();
   private dimsHot = new JsRibbon();
@@ -204,7 +203,6 @@ export class SolidView extends View {
   private state: State | null = null;
   private dimSpecs: DimSpec[] = [];
   private lastWpp = 0;
-  private lastCompare: unknown = null;
   private keyCubes = "";
 
   constructor(stage: Stage) {
@@ -303,7 +301,6 @@ export class SolidView extends View {
       u.uInk.value.set(...(t.dark ? t.vignette : t.ink));
       u.uDark.value = t.dark ? 1 : 0;
     });
-    this.root.add(this.ghosts);
   }
 
   enter() {
@@ -402,7 +399,6 @@ export class SolidView extends View {
       else if (had && !s.metrics.solid && !this.stage.rig.flat && closed) this.tilt(s, false);
     }
 
-    if (s.ui.compare !== this.lastCompare) this.buildGhosts(s);
 
     if (prev && prev.ui.tool !== s.ui.tool) this.dropAids();
     if (revChanged && this.held) this.dropAids();
@@ -444,11 +440,10 @@ export class SolidView extends View {
     const sh = solid.shape;
     const c = sh ? shapeCentre(sh) : ([0, 0] as P2);
     const h = solid.height;
-    const spread = s.ui.compare.length ? (s.ui.compare.length + 1) * 1.1 : 1;
-    const r = Math.max(sh ? shapeExtent(sh) : 4.5, h * 0.62, 3) * spread;
+    const r = Math.max(sh ? shapeExtent(sh) : 4.5, h * 0.62, 3);
     let pose = {
       ...(iso ? ISO : TOP),
-      target: new Vector3(c[0] + (spread > 1 ? r * 0.55 : 0), c[1], iso ? h * 0.42 : 0),
+      target: new Vector3(c[0], c[1], iso ? h * 0.42 : 0),
       dist: this.stage.fit(iso ? Math.max(11, r * 5.5) : Math.max(13, r * 6.2)),
     };
     if (solid.view === "unfold" && s.metrics.solid) {
@@ -538,69 +533,6 @@ export class SolidView extends View {
       this.cubes.count = layers * this.cubeInfo.per_layer;
       this.cubes.visible = this.cubes.count > 0;
     }
-  }
-
-  /** Copies of the submitted solids, stood in a row beside the instructor's. */
-  private buildGhosts(s: State) {
-    this.lastCompare = s.ui.compare;
-    for (const child of [...this.ghosts.children]) {
-      this.ghosts.remove(child);
-      (child as Mesh).geometry?.dispose();
-    }
-    const overlay = this.stage.overlay;
-    overlay.clear("solid:ghost");
-    if (!s.ui.compare.length) return;
-    const core = this.stage.core;
-    const own = s.scene.solid.shape;
-    let x = (own ? shapeExtent(own) : 2) + 3;
-    const least = Math.min(...s.ui.compare.map((c) => c.metrics.surface_area));
-    s.ui.compare.forEach((sub, i) => {
-      const sh = sub.scene.solid.shape;
-      if (!sh || !isClosedShape(sh)) return;
-      applySolid(sub.scene.solid);
-      const geo = new BufferGeometry();
-      geo.setAttribute("position", new BufferAttribute(core.f32(Group.Solid, Chan.Positions).slice(), 3));
-      geo.setAttribute("normal", new BufferAttribute(core.f32(Group.Solid, Chan.Normals).slice(), 3));
-      geo.setIndex(new BufferAttribute(core.u32(Group.Solid, Chan.Indices).slice(), 1));
-      const edge = new BufferGeometry();
-      edge.setAttribute("position", new BufferAttribute(core.f32(Group.Edges, Chan.Positions).slice(), 3));
-      edge.setAttribute("aOther", new BufferAttribute(core.f32(Group.Edges, Chan.Others).slice(), 3));
-      edge.setAttribute("aParam", new BufferAttribute(core.f32(Group.Edges, Chan.Params).slice(), 2));
-      edge.setAttribute("aScalar", new BufferAttribute(core.f32(Group.Edges, Chan.Scalars).slice(), 1));
-      edge.setIndex(new BufferAttribute(core.u32(Group.Edges, Chan.Indices).slice(), 1));
-      const ext = shapeExtent(sh);
-      const c = shapeCentre(sh);
-      x += ext;
-      const g = new Group3();
-      g.position.set(x - c[0], (own ? shapeCentre(own)[1] : 0) - c[1], 0);
-      for (const [mat, order] of [
-        [this.glassMats[0], 2],
-        [this.depthMat, 4.5],
-        [this.glassMats[1], 4.8],
-      ] as const) {
-        const mesh = new Mesh(geo, mat);
-        mesh.frustumCulled = false;
-        mesh.renderOrder = order;
-        g.add(mesh);
-      }
-      const em = new Mesh(edge, this.edgeMesh.material);
-      em.frustumCulled = false;
-      em.renderOrder = 5.2;
-      g.add(em);
-      this.ghosts.add(g);
-      const id = `solid:ghost:${i}`;
-      const el = overlay.ensure(id, () => {
-        const d = document.createElement("div");
-        d.className = "dim";
-        return d;
-      });
-      const best = sub.metrics.surface_area <= least + 1e-9;
-      el.dataset.hot = String(best);
-      el.textContent = `${sub.name}: SA ${short(sub.metrics.surface_area)} ${s.scene.solid.unit}²`;
-      overlay.place(id, x, g.position.y + c[1], sub.scene.solid.height, 0, -22);
-      x += ext + 3;
-    });
-    applySolid(s.scene.solid);
   }
 
   // ---------------------------------------------------------- dimensions --

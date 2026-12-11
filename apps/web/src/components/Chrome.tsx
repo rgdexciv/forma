@@ -134,7 +134,7 @@ export function TopBar() {
   const hist = useStore((s) => s.hist);
   const theme = useStore((s) => s.ui.theme);
   const atlas = useStore((s) => s.ui.atlas);
-  const classroom = useStore((s) => s.ui.classroom);
+  const teach = useStore((s) => s.ui.teach);
   const library = useStore((s) => s.ui.library);
   const inspector = useStore((s) => s.ui.inspector);
   return (
@@ -176,13 +176,13 @@ export function TopBar() {
           <Redo2 size={18} strokeWidth={1.75} />
         </IconButton>
         <Divider className="max-md:hidden" />
-        <IconButton tip="below" label="Shape library" hint="Every named shape, with exact measures." shortcut="L" pressed={library} data-testid="library-open" onClick={() => actions.setUI({ library: !library, atlas: false, classroom: false })}>
+        <IconButton tip="below" label="Shape library" hint="Every named shape, with exact measures." shortcut="L" pressed={library} data-testid="library-open" onClick={() => actions.setUI({ library: !library, atlas: false, teach: false })}>
           <ShapesIcon size={18} strokeWidth={1.75} />
         </IconButton>
-        <IconButton tip="below" label="Math Atlas" hint="40 formulas, each with a model." shortcut="A" pressed={atlas} data-testid="atlas-open" onClick={() => actions.setUI({ atlas: !atlas, classroom: false, library: false })}>
+        <IconButton tip="below" label="Math Atlas" hint="40 formulas, each with a model." shortcut="A" pressed={atlas} data-testid="atlas-open" onClick={() => actions.setUI({ atlas: !atlas, teach: false, library: false })}>
           <BookOpen size={18} strokeWidth={1.75} />
         </IconButton>
-        <IconButton tip="below" label="Classroom" hint="Freeze, share, poll and compare." pressed={classroom} data-testid="classroom-open" onClick={() => actions.setUI({ classroom: !classroom, atlas: false, library: false })}>
+        <IconButton tip="below" label="Teach" hint="Clean stage, lesson steps and a phone remote." shortcut="T" pressed={teach} data-testid="teach-open" onClick={() => actions.setUI({ teach: !teach, atlas: false, library: false })}>
           <Presentation size={18} strokeWidth={1.75} />
         </IconButton>
         <ExportMenu />
@@ -296,10 +296,12 @@ export function Inspector() {
   const mode = useStore((s) => s.scene.mode);
   const ready = useStore((s) => s.ready);
   const open = useStore((s) => s.ui.inspector);
+  // On a clean stage the inspector hides but stays mounted, so the canvas still learns that the whole width is free.
+  const stage = useStore((s) => s.ui.stage);
   const bench = BENCHES.find((b) => b.value === mode)!;
   return (
     <aside
-      className={`panel arrive pointer-events-auto absolute right-3 top-[4.75rem] z-20 flex max-h-[calc(100dvh-5.5rem)] w-[var(--inspector)] flex-col overflow-hidden max-md:bottom-3 max-md:left-3 max-md:top-auto max-md:max-h-[44dvh] max-md:w-auto ${open ? "" : "md:hidden"}`}
+      className={`panel arrive pointer-events-auto absolute right-3 top-[4.75rem] z-20 flex max-h-[calc(100dvh-5.5rem)] w-[var(--inspector)] flex-col overflow-hidden max-md:bottom-3 max-md:left-3 max-md:top-auto max-md:max-h-[44dvh] max-md:w-auto ${stage ? "hidden" : open ? "" : "md:hidden"}`}
       aria-label={`${bench.label} inspector`}
       data-inspector
       style={stagger(4, "14px", "0px")}
@@ -325,6 +327,7 @@ const FACES: { view: Viewpoint; name: string; label: string; transform: string }
   { view: "right", name: "Right view", label: "Right", transform: "rotateZ(-90deg) rotateX(-90deg)" },
   { view: "back", name: "Back view", label: "Back", transform: "rotateZ(180deg) rotateX(-90deg)" },
   { view: "left", name: "Left view", label: "Left", transform: "rotateZ(90deg) rotateX(-90deg)" },
+  { view: "bottom", name: "Bottom view", label: "Bottom", transform: "rotateX(180deg)" },
 ];
 
 /** A cube that turns with the model. Click a face to look from that side; drag it to orbit. */
@@ -392,7 +395,7 @@ export function ViewControls() {
   const mode = useStore((s) => s.scene.mode);
   const style = useStore((s) => s.ui.style);
   const parallel = useStore((s) => s.ui.parallel);
-  const inspector = useStore((s) => s.ui.inspector || s.ui.classroom);
+  const inspector = useStore((s) => s.ui.inspector || s.ui.teach);
   const atlas = useStore((s) => s.ui.atlas);
   const styles = [
     { id: "glass", name: "Glass", about: "Refracting glass.", icon: <I.StyleGlass /> },

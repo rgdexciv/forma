@@ -9,9 +9,8 @@ import { shapeTitle, type AtlasEntry, type Core, type Metrics, type ShapeInfo, t
 import { detectTheorem, evalEquation, planInverse, solveInverse } from "./equations";
 import { defaultBinding, isClosedShape, isDrivable, measureValue, MEASURES, setMeasure, starterEquations, volumeEquation } from "./measures";
 import { deleteWorkspace, lastWorkspaceId, listWorkspaces, loadWorkspace, saveWorkspace, type WorkspaceMeta } from "./persist";
-import { fetchScene, importHostKey, joinRoom, makeHostKeys, publishScene, secureId, signHost, verifyHost, type HostMessage, type Room, type RoomMessage } from "./room";
 import { DEFAULT_SHAPE, emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
-import { buildLink, clearLink, decodeScene, encodeScene, forkScene, readLink } from "./share";
+import { clearLink, decodeScene, forkScene, readLink } from "./share";
 
 export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "measure" | "orbit" | "node" | "member" | "support" | "load" | "erase";
 
@@ -21,18 +20,14 @@ export const DRAWING: ReadonlySet<Tool> = new Set<Tool>(["sketch", "rect", "circ
 /** Optional parts of each bench's drawing that can be shown or hidden. */
 export type Layer = "contours" | "mesh" | "floor" | "tangent" | "darts" | "flow" | "lattice" | "sphere" | "forces" | "deflection" | "faces" | "edges";
 
-export interface Submission {
-  from: string;
-  name: string;
-  scene: Scene;
-  metrics: Metrics;
-}
-
-export interface Poll {
-  question: string;
-  options: string[];
-  votes: number[];
-  voted: number | null;
+/** The phone remote, as the stage sees it. */
+export interface RemoteStatus {
+  status: "off" | "starting" | "waiting" | "connected" | "error";
+  /** The address the QR code holds. */
+  link: string | null;
+  /** Remotes connected and trusted. */
+  devices: number;
+  error: string | null;
 }
 
 export interface UI {
@@ -60,7 +55,8 @@ export interface UI {
   pending: { eq: string; name: string; value: number; options: { name: string; measure: MeasureId }[] } | null;
   notice: { text: string; tone: "info" | "warn"; id: number } | null;
   atlas: boolean;
-  classroom: boolean;
+  /** The Teach drawer is open: presenting, lesson steps and the phone remote. */
+  teach: boolean;
   present: boolean;
   hideAnswers: boolean;
   playing: boolean;
@@ -74,7 +70,6 @@ export interface UI {
   frameRev: number;
   /** Frames the camera on the model in 3D when true, flat when false. */
   frameIso: boolean;
-  compare: Submission[];
   /** The shape library is open. */
   library: boolean;
   /** A shape in four or more dimensions keeps turning. */
@@ -83,21 +78,9 @@ export interface UI {
   hyper: [number, number, number];
   /** A shape's animation is playing. */
   shapePlaying: boolean;
-}
-
-export interface RoomState {
-  id: string | null;
-  role: "host" | "student" | null;
-  backend: "supabase" | "local" | null;
-  link: string | null;
-  /** The room's public signing key, carried in the link. */
-  hostKey: string | null;
-  prompt: string;
-  frozen: boolean;
-  peers: number;
-  submissions: Submission[];
-  submitted: boolean;
-  poll: Poll | null;
+  /** Clean stage: only the model and its caption, for the big screen. */
+  stage: boolean;
+  remote: RemoteStatus;
 }
 
 export interface State {
@@ -113,7 +96,6 @@ export interface State {
   ui: UI;
   hist: { canUndo: boolean; canRedo: boolean; undoLabel: string | null; redoLabel: string | null };
   workspaces: WorkspaceMeta[];
-  room: RoomState;
 }
 
 const EMPTY_METRICS: Metrics = {
@@ -147,7 +129,7 @@ const initialUI: UI = {
   pending: null,
   notice: null,
   atlas: false,
-  classroom: false,
+  teach: false,
   present: false,
   hideAnswers: false,
   playing: false,
@@ -157,11 +139,12 @@ const initialUI: UI = {
   inkRev: 0,
   frameRev: 0,
   frameIso: false,
-  compare: [],
   library: false,
   hyperSpin: true,
   hyper: [0.45, 0.25, 0.15],
   shapePlaying: false,
+  stage: false,
+  remote: { status: "off", link: null, devices: 0, error: null },
 };
 
 export const useStore = create<State>(() => ({
@@ -174,15 +157,12 @@ export const useStore = create<State>(() => ({
   ui: initialUI,
   hist: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null },
   workspaces: [],
-  room: { id: null, role: null, backend: null, link: null, hostKey: null, prompt: "", frozen: false, peers: 0, submissions: [], submitted: false, poll: null },
 }));
 
 const get = useStore.getState;
 const set = useStore.setState;
 
 let core: Core;
-let room: Room | null = null;
-const me = secureId();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 let tween: gsap.core.Tween | null = null;
@@ -322,8 +302,7 @@ function openScene(scene: Scene, frameIso?: boolean) {
       hotChip: null,
       pending: null,
       trussPick: null,
-      compare: [],
-      matrixK: 1,
+          matrixK: 1,
       tool: scene.mode === "solid" && !scene.solid.shape ? "sketch" : "select",
       frameRev: st.ui.frameRev + 1,
       frameIso: frameIso ?? (scene.mode !== "solid" || scene.solid.height > 0),
@@ -338,128 +317,6 @@ async function refreshWorkspaces() {
   set({ workspaces: await listWorkspaces() });
 }
 
-// ------------------------------------------------------------- classroom --
-
-function tally(scene: Scene): Metrics {
-  const m = applySolid(scene.solid);
-  applySolid(get().scene.solid);
-  return m;
-}
-
-/** Host only: the private half of the room's signing key. */
-let signKey: CryptoKey | null = null;
-/** Student only: the instructor's public key, taken from the link. */
-let hostKey: CryptoKey | null = null;
-/** Highest sequence number acted on. Older or repeated messages are replays. */
-let lastSeq = 0;
-let sentSeq = 0;
-const voters = new Set<string>();
-const MAX_SUBMISSIONS = 200;
-const MAX_VOTERS = 5000;
-
-const isSender = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 64;
-
-type HostBody = { type: "freeze"; scene: Scene; prompt: string } | { type: "poll"; question: string; options: string[] } | { type: "reveal" };
-
-/** Sign and send a message only the instructor may send. Returns its sequence number, or 0 if it could not be signed. */
-async function sendHost(body: HostBody): Promise<number> {
-  const id = get().room.id;
-  if (!room || !id || !signKey) return 0;
-  sentSeq = Math.max(sentSeq + 1, Date.now());
-  const message = { ...body, from: me, seq: sentSeq, sig: "" } as HostMessage;
-  message.sig = await signHost(signKey, id, message);
-  room?.send(message);
-  return message.seq;
-}
-
-/**
- * A message that changes what students see. Anyone in the room can put
- * bytes on the channel, so it is acted on only if it carries the
- * instructor's signature and is newer than the last one accepted.
- */
-async function acceptHost(m: HostMessage) {
-  const id = get().room.id;
-  if (get().room.role !== "student" || !id || !hostKey) return;
-  if (typeof m.sig !== "string" || m.sig.length > 200 || !Number.isSafeInteger(m.seq) || m.seq <= lastSeq) return;
-  if (!(await verifyHost(hostKey, id, m))) return;
-  if (m.seq <= lastSeq || get().room.id !== id) return;
-  lastSeq = m.seq;
-  switch (m.type) {
-    case "freeze": {
-      const scene = normalizeScene(m.scene);
-      if (!scene) return;
-      const prompt = typeof m.prompt === "string" ? m.prompt.slice(0, 300) : "";
-      set((s) => ({ room: { ...s.room, prompt, frozen: true, submitted: false } }));
-      openScene(forkScene(scene, `${scene.title} (my copy)`));
-      notify("Your instructor shared a new scene. This copy is yours to change.");
-      break;
-    }
-    case "poll": {
-      if (typeof m.question !== "string" || !Array.isArray(m.options)) return;
-      const options = m.options.filter((o): o is string => typeof o === "string" && o.trim() !== "").slice(0, 8).map((o) => o.slice(0, 120));
-      if (options.length < 2) return;
-      set((s) => ({ room: { ...s.room, poll: { question: m.question.slice(0, 300), options, votes: options.map(() => 0), voted: null } } }));
-      ui({ classroom: true });
-      actions.setHideAnswers(true);
-      break;
-    }
-    case "reveal":
-      actions.setHideAnswers(false);
-      break;
-  }
-}
-
-/** Everything on the channel is untrusted input: check its shape before using any of it. */
-function onRoomMessage(raw: unknown) {
-  if (!raw || typeof raw !== "object") return;
-  const m = raw as RoomMessage;
-  if (!isSender(m.from) || m.from === me) return;
-  const st = get();
-  switch (m.type) {
-    case "hello":
-      if (st.room.role === "host") {
-        set((s) => ({ room: { ...s.room, peers: Math.min(999, s.room.peers + 1) } }));
-        // Late joiners get the current poll.
-        if (st.room.poll) void sendHost({ type: "poll", question: st.room.poll.question, options: st.room.poll.options });
-      }
-      break;
-    case "freeze":
-    case "poll":
-    case "reveal":
-      void acceptHost(m);
-      break;
-    case "submit": {
-      if (st.room.role !== "host") break;
-      const scene = normalizeScene(m.scene);
-      if (!scene) break;
-      const known = st.room.submissions.some((x) => x.from === m.from);
-      if (!known && st.room.submissions.length >= MAX_SUBMISSIONS) break;
-      const name = (typeof m.name === "string" ? m.name : "").trim().slice(0, 40) || "Anonymous";
-      const sub: Submission = { from: m.from, name, scene, metrics: tally(scene) };
-      set((s) => ({ room: { ...s.room, submissions: [...s.room.submissions.filter((x) => x.from !== m.from), sub] } }));
-      break;
-    }
-    case "vote": {
-      // One vote per sender.
-      if (st.room.role !== "host" || !st.room.poll || !Number.isInteger(m.option) || voters.has(m.from) || voters.size >= MAX_VOTERS) break;
-      if (m.option < 0 || m.option >= st.room.poll.votes.length) break;
-      voters.add(m.from);
-      const votes = [...st.room.poll.votes];
-      votes[m.option] += 1;
-      set((s) => ({ room: { ...s.room, poll: s.room.poll ? { ...s.room.poll, votes } : null } }));
-      break;
-    }
-  }
-}
-
-function enterRoom(id: string, role: "host" | "student") {
-  room?.close();
-  room = joinRoom(id, onRoomMessage);
-  voters.clear();
-  set((s) => ({ room: { ...s.room, id, role, backend: room!.backend, peers: 0, submissions: [], submitted: false, poll: null } }));
-  if (role === "student") room.send({ type: "hello", from: me });
-}
-
 // --------------------------------------------------------------- actions --
 
 export const actions = {
@@ -471,37 +328,19 @@ export const actions = {
     } catch {}
     ui({ theme });
 
+    // A shared link carries a whole scene; opening it makes an independent copy.
     const link = readLink();
     let scene: Scene | null = null;
-    let forked = false;
     if (link.fork) {
       const shared = await decodeScene(link.fork);
-      if (shared) {
-        scene = forkScene(shared, `${shared.title} (my copy)`);
-        forked = true;
-      }
-    } else if (link.scene) {
-      const shared = normalizeScene(await fetchScene(link.scene));
-      if (shared) {
-        scene = forkScene(shared, `${shared.title} (my copy)`);
-        forked = true;
-      }
+      if (shared) scene = forkScene(shared, `${shared.title} (my copy)`);
     }
     if (!scene) {
       const last = lastWorkspaceId();
       if (last) scene = await loadWorkspace(last);
     }
     openScene(scene ?? newScene());
-    if (link.room) {
-      // The link names the instructor's key and the moment it was made:
-      // only messages signed with that key, and newer than the link, are obeyed.
-      hostKey = link.hk ? await importHostKey(link.hk) : null;
-      lastSeq = link.since ?? 0;
-      enterRoom(link.room, "student");
-      set((s) => ({ room: { ...s.room, frozen: forked, prompt: link.prompt ?? "" } }));
-      ui({ classroom: true });
-    }
-    if (link.fork || link.scene) clearLink();
+    if (link.fork) clearLink();
     set({ ready: true });
     void refreshWorkspaces();
   },
@@ -992,85 +831,6 @@ export const actions = {
     tween = gsap.to(o, { v: to, duration: 1.3, ease: "power2.inOut", onUpdate: () => ui({ matrixK: o.v }), onComplete: idle, onInterrupt: idle });
   },
 
-  // ---- classroom
-
-  async hostRoom() {
-    if (get().room.role === "host") return;
-    const keys = await makeHostKeys();
-    if (get().room.role === "host") return;
-    signKey = keys?.sign ?? null;
-    sentSeq = 0;
-    enterRoom(secureId(), "host");
-    set((s) => ({ room: { ...s.room, hostKey: keys?.pub ?? null } }));
-    if (!keys) notify("This page is not served securely, so live polls and re-sent scenes are off. Shared links still work.", "warn");
-  },
-
-  leaveRoom() {
-    room?.close();
-    room = null;
-    signKey = null;
-    hostKey = null;
-    lastSeq = 0;
-    voters.clear();
-    set((s) => ({ room: { ...s.room, id: null, role: null, backend: null, link: null, hostKey: null, frozen: false, submissions: [], poll: null, peers: 0 } }));
-    ui({ compare: [] });
-  },
-
-  /** Freeze the scene and produce the link students open. */
-  async freeze(prompt: string): Promise<string> {
-    await actions.hostRoom();
-    const st = get();
-    const id = st.room.id!;
-    const task = prompt.slice(0, 300);
-    // Students already in the room get the scene now; the link is for everyone after.
-    const seq = (await sendHost({ type: "freeze", scene: st.scene, prompt: task })) || Date.now();
-    const stored = await publishScene(st.scene, id);
-    const base = { room: id, prompt: task, hk: st.room.hostKey ?? undefined, since: seq };
-    const link = stored ? buildLink({ ...base, scene: stored }) : buildLink({ ...base, fork: await encodeScene(st.scene) });
-    set((s) => ({ room: { ...s.room, link, prompt: task, frozen: true, submissions: [] } }));
-    return link;
-  },
-
-  submit(name: string) {
-    if (!room) return;
-    room.send({ type: "submit", from: me, name: name.trim().slice(0, 40) || "Anonymous", scene: get().scene });
-    set((s) => ({ room: { ...s.room, submitted: true } }));
-    notify("Sent to your instructor. You can keep working and send again.");
-  },
-
-  /** Lay the submitted solids beside the instructor's for comparison. */
-  compare(on: boolean) {
-    ui({ compare: on ? get().room.submissions : [], frameRev: get().ui.frameRev + 1, frameIso: true });
-  },
-
-  async startPoll(question: string, options: string[]) {
-    await actions.hostRoom();
-    voters.clear();
-    const q = question.slice(0, 300);
-    const opts = options.slice(0, 8).map((o) => o.slice(0, 120));
-    set((s) => ({ room: { ...s.room, poll: { question: q, options: opts, votes: opts.map(() => 0), voted: null } } }));
-    actions.setHideAnswers(true);
-    await sendHost({ type: "poll", question: q, options: opts });
-  },
-
-  vote(option: number) {
-    const p = get().room.poll;
-    if (!p || p.voted !== null || !Number.isInteger(option) || option < 0 || option >= p.options.length) return;
-    const votes = [...p.votes];
-    votes[option] += 1;
-    set((s) => ({ room: { ...s.room, poll: { ...p, votes: s.room.role === "host" ? votes : p.votes, voted: option } } }));
-    room?.send({ type: "vote", from: me, option });
-  },
-
-  reveal() {
-    actions.setHideAnswers(false);
-    void sendHost({ type: "reveal" });
-  },
-
-  endPoll() {
-    voters.clear();
-    set((s) => ({ room: { ...s.room, poll: null } }));
-  },
 };
 
 function s_lockLabel(id: MeasureId) {

@@ -162,7 +162,7 @@ export function ShapesPanel() {
         </div>
         {otherNames(spec).length > 0 && <p className="mt-0.5 text-ink-3">Also called {otherNames(spec).join(", ")}</p>}
         <p className="mt-2 leading-relaxed text-ink-2 [text-wrap:pretty]">{spec.about}</p>
-        <button type="button" className="btn btn-quiet -ml-3 mt-1" data-testid="library-from-panel" onClick={() => actions.setUI({ library: true, atlas: false, classroom: false })}>
+        <button type="button" className="btn btn-quiet -ml-3 mt-1" data-testid="library-from-panel" onClick={() => actions.setUI({ library: true, atlas: false, teach: false })}>
           Browse the library
           <kbd>L</kbd>
         </button>

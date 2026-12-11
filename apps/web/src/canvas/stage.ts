@@ -33,7 +33,7 @@ import type { Mode } from "@/store/scene";
 import type { Core } from "@/wasm/forma";
 import { WasmGeometry } from "./buffers";
 import { Overlay } from "./overlay";
-import { BACK, FRONT, ISO, LEFT, RIGHT, Rig, TOP } from "./rig";
+import { BACK, BOTTOM, FRONT, ISO, LEFT, RIGHT, Rig, TOP } from "./rig";
 import { screenTriangle } from "./shadow";
 import { readTheme, type RGB, type Theme } from "./theme";
 
@@ -80,7 +80,7 @@ export const BEHIND = 1;
 export const seenThrough = (o: Object3D) => o.layers.enable(BEHIND);
 
 const DRAW_TOOLS = new Set<Tool>(["sketch", "rect", "circle", "ngon", "node", "measure"]);
-export const VIEWPOINTS = { iso: ISO, top: TOP, front: FRONT, right: RIGHT, back: BACK, left: LEFT };
+export const VIEWPOINTS = { iso: ISO, top: TOP, front: FRONT, right: RIGHT, back: BACK, left: LEFT, bottom: BOTTOM };
 export type Viewpoint = keyof typeof VIEWPOINTS;
 
 export class Stage {
@@ -104,6 +104,8 @@ export class Stage {
   private behindTarget = new WebGLRenderTarget(4, 4);
   private grid: Mesh;
   private gridPlane: "xy" | "xz" = "xy";
+  /** How strongly the bench wants the grid; it fades further when seen from below. */
+  private gridOpacity = 1;
   private gridMat: ShaderMaterial;
   private views = new Map<Mode, View>();
   private active: View | null = null;
@@ -372,7 +374,7 @@ export class Stage {
   }
 
   setGridOpacity(v: number) {
-    this.gridMat.uniforms.uOpacity.value = v;
+    this.gridOpacity = v;
     this.invalidate();
   }
 
@@ -617,6 +619,9 @@ export class Stage {
     const camera = this.rig.camera;
     const u = this.gridMat.uniforms;
     u.uFocus.value.copy(this.rig.target);
+    // From under the table the grid is a ceiling between you and the model: let it fade.
+    const below = this.gridPlane === "xy" && camera.position.z < this.grid.position.z;
+    u.uOpacity.value = this.gridOpacity * (below ? 0.3 : 1);
     u.uWpp.value = this.wpp;
     u.uFade.value = Math.max(24, this.rig.dist * 2.7);
     const c = this.project(this.rig.target);

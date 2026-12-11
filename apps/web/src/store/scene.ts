@@ -1,6 +1,6 @@
 // The scene graph: everything needed to rebuild a workspace. It is plain
-// JSON, so the same object is what undo snapshots, IndexedDB stores, share
-// links carry and classroom rooms broadcast.
+// JSON, so the same object is what undo snapshots, IndexedDB stores and share
+// links carry.
 
 import type { ShapeJson } from "@/wasm/forma";
 
@@ -97,6 +97,23 @@ export interface ShapesScene {
   params: Record<string, number>;
 }
 
+/** What a lesson step sets: the bench and everything on it, but not the workspace's identity. */
+export type StepScene = Pick<Scene, "mode" | "solid" | "surface" | "field" | "matrix" | "truss" | "shapes">;
+
+/** One step of a lesson: the question for the class, then the scene that answers it. */
+export interface LessonStep {
+  prompt: string;
+  /** Values stay hidden when the step opens, so the class predicts before it sees. */
+  hide: boolean;
+  scene: StepScene;
+}
+
+export interface Lesson {
+  steps: LessonStep[];
+  /** The step on show, or -1 before the first. */
+  at: number;
+}
+
 export interface Scene {
   v: 1;
   id: string;
@@ -109,6 +126,7 @@ export interface Scene {
   matrix: MatrixScene;
   truss: TrussScene;
   shapes: ShapesScene;
+  lesson: Lesson;
 }
 
 export const DEFAULT_SHAPE = "truncated-icosahedron";
@@ -222,12 +240,12 @@ export function newScene(): Scene {
     matrix: { m: [2, 1, 0, 1, 2, 0, 0, 0, 1], eigen: true },
     truss: structuredClone(TRUSS_PRESETS.triangle),
     shapes: { id: DEFAULT_SHAPE, params: {} },
+    lesson: { steps: [], at: -1 },
   };
 }
 
 // ---------------------------------------------------------- validation --
-// Scenes arrive from links, from other people in a classroom and from
-// storage. Nothing in them is trusted: every field is checked for type and
+// Scenes arrive from links and from storage. Nothing in them is trusted: every field is checked for type and
 // range and rebuilt, and anything that fails falls back to a safe default.
 
 const MEASURE_IDS = new Set<string>([
@@ -383,14 +401,10 @@ function cleanShapes(raw: unknown): ShapesScene {
   return { id, params };
 }
 
-/**
- * Accept a scene from storage, a link or another person. Returns a scene
- * rebuilt from checked values, or null when the input is not a scene at all.
- */
-export function normalizeScene(raw: unknown): Scene | null {
-  const r = rec(raw);
-  if (r.v !== 1) return null;
-  const base = newScene();
+const MAX_STEPS = 40;
+
+/** The bench and its contents, rebuilt from checked values. */
+function cleanContent(r: Rec, base: Scene): StepScene {
   const surface = rec(r.surface);
   const field = rec(r.field);
   const flux = rec(field.flux);
@@ -399,11 +413,7 @@ export function normalizeScene(raw: unknown): Scene | null {
   const point = pt2(surface.point);
   const kind = flux.kind === "none" || flux.kind === "sphere" || flux.kind === "square" ? flux.kind : base.field.flux.kind;
   return {
-    v: 1,
-    id: typeof r.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(r.id) ? r.id : base.id,
-    title: text(r.title, 120, base.title).trim() || base.title,
     mode: MODES.includes(r.mode as Mode) ? (r.mode as Mode) : "solid",
-    t: num(r.t, 0, 1e6, 0),
     solid: cleanSolid(r.solid),
     surface: {
       expr: expr(surface.expr, base.surface.expr),
@@ -423,5 +433,39 @@ export function normalizeScene(raw: unknown): Scene | null {
     matrix: { m, eigen: matrix.eigen === true },
     truss: cleanTruss(r.truss, base.truss),
     shapes: cleanShapes(r.shapes),
+  };
+}
+
+function cleanLesson(raw: unknown, base: Scene): Lesson {
+  const r = rec(raw);
+  const steps: LessonStep[] = (Array.isArray(r.steps) ? r.steps.slice(0, MAX_STEPS) : []).map((item) => {
+    const st = rec(item);
+    return { prompt: text(st.prompt, 300, "").trim(), hide: st.hide === true, scene: cleanContent(rec(st.scene), base) };
+  });
+  const at = Number.isInteger(r.at) ? Math.max(-1, Math.min(steps.length - 1, r.at as number)) : -1;
+  return { steps, at };
+}
+
+/** A copy of the scene's contents, for a lesson step. */
+export function stepOf(scene: Scene): StepScene {
+  const { mode, solid, surface, field, matrix, truss, shapes } = structuredClone(scene);
+  return { mode, solid, surface, field, matrix, truss, shapes };
+}
+
+/**
+ * Accept a scene from storage or a link. Returns a scene rebuilt from checked
+ * values, or null when the input is not a scene at all.
+ */
+export function normalizeScene(raw: unknown): Scene | null {
+  const r = rec(raw);
+  if (r.v !== 1) return null;
+  const base = newScene();
+  return {
+    v: 1,
+    id: typeof r.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(r.id) ? r.id : base.id,
+    title: text(r.title, 120, base.title).trim() || base.title,
+    t: num(r.t, 0, 1e6, 0),
+    ...cleanContent(r, base),
+    lesson: cleanLesson(r.lesson, base),
   };
 }

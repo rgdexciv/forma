@@ -617,48 +617,6 @@ test("workspaces persist in IndexedDB across a reload", async ({ page }) => {
   expect(await state(page, "s.scene.solid.shape.kind")).toBe("circle");
 });
 
-test("classroom: freeze, fork from the link, submit back, compare, poll and reveal", async ({ context, page }) => {
-  await open(page);
-  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
-  await tid(page, "classroom-open").click();
-  await tid(page, "freeze").click();
-  const link = await tid(page, "room-link").inputValue();
-  expect(link).toContain("#room=");
-
-  // A student opens the link in another tab and gets an independent copy.
-  const student = await context.newPage();
-  await open(student, link);
-  await expect(tid(student, "title")).toHaveValue("Volume by counting cubes (my copy)");
-  expect(await state(student, "s.room.role")).toBe("student");
-  await expect(tid(student, "classroom")).toContainText("which uses less material");
-  await tid(student, "classroom").getByLabel("Close").click();
-
-  // The student reshapes their copy to 5 x 4 x 3 (same volume, less material) and submits.
-  await type(student, "var-0-w", "5");
-  await type(student, "var-0-d", "4");
-  await type(student, "var-0-h", "3");
-  await expect(tid(student, "var-0-V")).toHaveValue("60.00");
-  await tid(student, "classroom-open").click();
-  await tid(student, "student-name").fill("Aiko");
-  await tid(student, "submit").click();
-
-  // The instructor's scene is untouched and the answer arrives.
-  await expect(tid(page, "submissions")).toContainText("Aiko");
-  await expect(tid(page, "submissions")).toContainText("94.00"); // 2(20 + 15 + 12)
-  expect(await state(page, "s.scene.solid.shape.w")).toBe(4);
-  await tid(page, "compare").click();
-  await expect(page.locator('[data-overlay="solid:ghost:0"]')).toContainText("Aiko: SA 94");
-
-  // Prediction poll: students vote blind, then the instructor reveals.
-  await tid(page, "poll-start").click();
-  await expect(tid(student, "poll")).toBeVisible();
-  expect(await student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("true");
-  await tid(student, "poll-option-0").click();
-  await expect(tid(page, "poll-option-0")).toContainText("1");
-  await tid(page, "poll-reveal").click();
-  await expect.poll(() => student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("false");
-});
-
 test("presentation mode, dark canvas and reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
@@ -671,7 +629,7 @@ test("presentation mode, dark canvas and reduced motion", async ({ page }) => {
 
   await tid(page, "theme").click();
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(11, 15, 25)");
-  await tid(page, "classroom-open").click();
+  await tid(page, "teach-open").click();
   await tid(page, "present").click();
   expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe("18px");
   await expect(tid(page, "tool-sketch")).toHaveCount(0);
@@ -680,79 +638,6 @@ test("presentation mode, dark canvas and reduced motion", async ({ page }) => {
 });
 
 // ----------------------------------------------------------------- security
-
-test("a student's copy obeys only messages signed by the instructor", async ({ context, page }) => {
-  await open(page);
-  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
-  await tid(page, "classroom-open").click();
-  await tid(page, "freeze").click();
-  const link = await tid(page, "room-link").inputValue();
-  const params = new URLSearchParams(link.split("#")[1]);
-  const roomId = params.get("room")!;
-  expect(params.get("hk")).toMatch(/^[A-Za-z0-9_-]{80,100}$/);
-  expect(roomId.length).toBeGreaterThanOrEqual(32);
-
-  const student = await context.newPage();
-  await open(student, link);
-  await tid(student, "classroom").getByLabel("Close").click();
-
-  // A third tab sits on the same channel, records the traffic and forges messages.
-  const mallory = await context.newPage();
-  await mallory.goto("/");
-  await mallory.evaluate((id) => {
-    const w = window as unknown as { bc: BroadcastChannel; seen: Record<string, unknown>[] };
-    w.bc = new BroadcastChannel(`forma-room-${id}`);
-    w.seen = [];
-    w.bc.onmessage = (e) => w.seen.push(e.data);
-  }, roomId);
-
-  // Real instructor updates reach the student.
-  const refreeze = async (h: string) => {
-    await tid(page, "classroom").getByLabel("Close").click();
-    await type(page, "var-0-h", h);
-    await tid(page, "classroom-open").click();
-    await tid(page, "freeze").click();
-    await expect.poll(() => state<number>(student, "s.scene.solid.height")).toBe(Number(h));
-  };
-  await refreeze("7");
-  await refreeze("9");
-
-  const hostile = { v: 1, id: "x", title: "pwned", mode: "solid", solid: { shape: { kind: "rectangle", cx: 0, cy: 0, w: 1, d: 1, angle: 0 }, height: 1 } };
-  await mallory.evaluate((scene) => {
-    const w = window as unknown as { bc: BroadcastChannel; seen: Record<string, unknown>[] };
-    const frozen = w.seen.filter((m) => m.type === "freeze");
-    const far = Date.now() + 1e9;
-    w.bc.postMessage({ type: "freeze", from: "mallory", scene, prompt: "pwned" }); // unsigned
-    w.bc.postMessage({ type: "freeze", from: "mallory", seq: far, sig: "AAAA", scene, prompt: "pwned" }); // bad signature
-    w.bc.postMessage({ ...frozen[0], from: "mallory" }); // replay of the older, genuinely signed scene
-    w.bc.postMessage({ ...frozen[frozen.length - 1], seq: far, scene }); // real signature on altered content
-    w.bc.postMessage({ type: "poll", from: "mallory", seq: far + 1, sig: "AAAA", question: "pwned?", options: ["a", "b"] });
-    w.bc.postMessage("not even an object");
-    w.bc.postMessage({ type: "freeze" });
-  }, hostile);
-  await student.waitForTimeout(1500);
-  expect(await state(student, "s.scene.solid.height")).toBe(9);
-  expect(await state(student, "s.scene.title")).not.toContain("pwned");
-  expect(await state(student, "s.room.prompt")).not.toContain("pwned");
-  expect(await state(student, "s.room.poll")).toBeNull();
-
-  // Poll: one vote per sender, and only the instructor can reveal.
-  await tid(page, "poll-start").click();
-  await expect(tid(student, "poll")).toBeVisible();
-  await mallory.evaluate(() => {
-    const w = window as unknown as { bc: BroadcastChannel };
-    for (let i = 0; i < 25; i++) w.bc.postMessage({ type: "vote", from: "mallory", option: 1 });
-    w.bc.postMessage({ type: "vote", from: "mallory", option: 99 });
-    w.bc.postMessage({ type: "vote", from: "eve", option: "1" });
-    w.bc.postMessage({ type: "reveal", from: "mallory", seq: Date.now() + 2e9, sig: "AAAA" });
-  });
-  await tid(student, "poll-option-0").click();
-  await expect(tid(page, "poll-option-0")).toContainText("1");
-  expect(await state(page, "s.room.poll.votes")).toEqual([1, 1, 0]);
-  expect(await student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("true");
-  await tid(page, "poll-reveal").click();
-  await expect.poll(() => student.evaluate(() => document.documentElement.dataset.hideAnswers)).toBe("false");
-});
 
 test("hostile links cannot stall the page or smuggle out-of-range values in", async ({ context, page }) => {
   // Eight page loads in one test. Each still has its own limit below.
@@ -791,6 +676,7 @@ test("hostile links cannot stall the page or smuggle out-of-range values in", as
       truss: { nodes: Array.from({ length: 20000 }, () => [0, 0, 0]) },
       matrix: { m: [1, "a"] },
       field: { fx: 42, half: -5 },
+      lesson: { steps: Array.from({ length: 100 }, () => ({ prompt: "p".repeat(400), hide: "yes", scene: { mode: "warp-drive" } })), at: 1e9 },
     };
     const evil = "z" + b64(await deflate(new TextEncoder().encode(JSON.stringify(scene))));
     // The same scene padded past the size limit must be refused outright.
@@ -805,7 +691,7 @@ test("hostile links cannot stall the page or smuggle out-of-range values in", as
     const t0 = Date.now();
     await open(p, `/#fork=${fork}`);
     expect(await state(p, "s.scene.solid.shape")).toBeNull();
-    expect(await state(p, "s.room.role")).toBeNull();
+    expect(await state(p, "s.ui.remote.status")).toBe("off");
     expect(Date.now() - t0).toBeLessThan(60_000);
     await p.close();
   }
@@ -828,6 +714,11 @@ test("hostile links cannot stall the page or smuggle out-of-range values in", as
   expect(await state(p, "s.scene.field.fx")).toBe("-y");
   expect(await state(p, "s.scene.field.half")).toBe(0.5);
   expect(await state(p, "s.scene.t")).toBe(1000000);
+  expect(await state(p, "s.scene.lesson.steps.length")).toBe(40);
+  expect(await state(p, "s.scene.lesson.at")).toBe(39);
+  expect(await state<string>(p, "s.scene.lesson.steps[0].prompt")).toHaveLength(0);
+  expect(await state(p, "s.scene.lesson.steps[0].hide")).toBe(false);
+  expect(await state(p, "s.scene.lesson.steps[0].scene.mode")).toBe("solid");
   // And the page is still alive and usable.
   await expect(tid(p, "m-volume")).toBeVisible();
 });
@@ -918,4 +809,89 @@ test("the user's hard cases are exact: megagon corner, apeirogon, gömböc, 4D a
   await settle(page);
   expect(await state<boolean>(page, "s.shape.solid")).toBe(true);
   await expect(tid(page, "shape-facts")).toContainText(/volume/i);
+});
+
+// ------------------------------------------------------------------- teach
+
+test("the camera goes under the table to look at the bottom", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await page.keyboard.press("4");
+  await expect.poll(() => page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(Math.PI - 0.01);
+  // From below, the cube shows its bottom face; the key takes you back to the top.
+  await page.keyboard.press("1");
+  await expect.poll(() => page.evaluate(() => window.__forma.pose().polar)).toBeLessThan(0.01);
+});
+
+test("a lesson glides from step to step, and a clean stage runs it from the keys", async ({ page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await page.keyboard.press("t");
+  await tid(page, "step-add").click();
+  await page.evaluate(() => window.__forma.actions.setMeasure("height", 9, { label: "Set height" }));
+  await tid(page, "step-add").click();
+  await tid(page, "step-prompt-1").fill("What happens to the volume?");
+  await tid(page, "step-prompt-1").press("Enter");
+  await page.locator('[data-testid="step-1"]').getByLabel("Values shown at this step").click();
+  expect(await state(page, "s.scene.lesson.steps.length")).toBe(2);
+  // Back to the first step: the same box, so the height glides back.
+  await tid(page, "step-go-0").click();
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBeLessThan(9);
+  const first = await state<number>(page, "s.scene.lesson.steps[0].scene.solid.height");
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(first);
+  // On the stage the chrome goes; the arrow key moves on and hides the values, as step 2 asks.
+  await tid(page, "stage-open").click();
+  await expect(tid(page, "stage-caption")).toBeVisible();
+  await expect(tid(page, "tool-sketch")).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => state<number>(page, "s.scene.lesson.at")).toBe(1);
+  await expect(tid(page, "stage-caption")).toContainText("What happens to the volume?");
+  expect(await state(page, "s.ui.hideAnswers")).toBe(true);
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(9);
+  await page.keyboard.press("Escape");
+  expect(await state(page, "s.ui.stage")).toBe(false);
+});
+
+test("a phone remote steers the big screen, and only with the key from its code", async ({ context, page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await page.evaluate(() => {
+    window.__forma.lesson.add();
+    window.__forma.actions.setMeasure("height", 7, { label: "Set height" });
+    window.__forma.lesson.add();
+    window.__forma.lesson.go(0);
+  });
+  // The tab transport carries the same messages as WebRTC, between two pages of one browser.
+  await page.evaluate(() => window.__forma.startRemote("tab"));
+  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
+  const link = await state<string>(page, "s.ui.remote.link");
+  expect(link).toMatch(/#remote=forma-[a-z0-9]{20}&key=[A-Za-z0-9_-]{22}&via=tab$/);
+
+  // A device with the wrong key is ignored.
+  const intruder = await context.newPage();
+  await intruder.goto(link.replace(/key=[^&]+/, "key=" + "A".repeat(22)));
+  await expect(tid(intruder, "remote")).toBeVisible();
+  await intruder.waitForTimeout(800);
+  expect(await state<number>(page, "s.ui.remote.devices")).toBe(0);
+  await expect(tid(intruder, "remote-title")).toHaveCount(0);
+
+  const phone = await context.newPage();
+  await phone.goto(link);
+  await expect(tid(phone, "remote-title")).toBeVisible();
+  await expect.poll(() => state<number>(page, "s.ui.remote.devices")).toBe(1);
+  await expect(tid(phone, "remote-step")).toContainText("Step 1 of 2");
+
+  await tid(phone, "remote-view-bottom").click();
+  await expect.poll(() => page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(Math.PI / 2);
+  await tid(phone, "remote-next").click();
+  await expect.poll(() => state<number>(page, "s.scene.lesson.at")).toBe(1);
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(7);
+  await tid(phone, "remote-hide").click();
+  await expect.poll(() => state<boolean>(page, "s.ui.hideAnswers")).toBe(true);
+  await tid(phone, "remote-stage").click();
+  await expect(tid(page, "stage-caption")).toBeVisible();
+  await expect(tid(page, "stage-remote")).toBeVisible();
+
+  await page.evaluate(() => window.__forma.stopRemote());
+  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("off");
 });

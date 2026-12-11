@@ -14,13 +14,15 @@ import { bus, canvas, setCanvas, type Viewpoint } from "@/store/bus";
 import { actions, DRAWING, useStore } from "@/store/store";
 import { Chan, Group, loadCore } from "@/wasm/forma";
 import { Demonstration, Inspector, Status, Timeline, ToolDock, TopBar, ViewControls } from "./Chrome";
-import { AtlasDrawer, ClassroomDrawer } from "./Drawers";
+import { AtlasDrawer } from "./Drawers";
 import { ShapeLibrary } from "./Library";
+import { StageCaption, TeachDrawer } from "./Teach";
+import { lesson, remote } from "@/store/teach";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
 import { toolsFor } from "./toolset";
 
-const VIEW_KEYS: Record<string, Viewpoint> = { "0": "iso", "1": "top", "2": "front", "3": "right" };
+const VIEW_KEYS: Record<string, Viewpoint> = { "0": "iso", "1": "top", "2": "front", "3": "right", "4": "bottom" };
 
 export default function Workspace() {
   const host = useRef<HTMLDivElement>(null);
@@ -28,7 +30,8 @@ export default function Workspace() {
   const [failed, setFailed] = useState<string | null>(null);
   const ready = useStore((s) => s.ready);
   const atlas = useStore((s) => s.ui.atlas);
-  const classroom = useStore((s) => s.ui.classroom);
+  const teach = useStore((s) => s.ui.teach);
+  const stage = useStore((s) => s.ui.stage);
   const present = useStore((s) => s.ui.present);
   const palette = useStore((s) => s.ui.palette);
   const library = useStore((s) => s.ui.library);
@@ -88,6 +91,9 @@ export default function Workspace() {
           store: useStore,
           actions,
           shape: (id: string) => actions.loadShape(id),
+          lesson,
+          startRemote: (via: "peer" | "tab") => remote.start(via),
+          stopRemote: () => remote.stop(),
           // Build one shape straight from the engine: for checking the whole library in a browser.
           buildShape: (id: string, params: Record<string, number> = {}) => {
             const t = performance.now();
@@ -118,6 +124,7 @@ export default function Workspace() {
       .catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
     return () => {
       dead = true;
+      remote.stop();
       bus.removeEventListener("frame", frame);
       insets?.disconnect();
       stopInsets();
@@ -138,6 +145,18 @@ export default function Workspace() {
         return;
       }
       if (useStore.getState().ui.palette) return;
+      // On a clean stage the keys run the lesson: arrows, and the page keys a presentation clicker sends.
+      if (useStore.getState().ui.stage && !typing) {
+        if (e.key === "Escape") return actions.setUI({ stage: false });
+        if (["ArrowRight", "PageDown", " "].includes(e.key)) {
+          e.preventDefault();
+          return lesson.next();
+        }
+        if (["ArrowLeft", "PageUp"].includes(e.key)) {
+          e.preventDefault();
+          return lesson.prev();
+        }
+      }
       if (mod && k === "z") {
         if (typing) return;
         e.preventDefault();
@@ -158,9 +177,10 @@ export default function Workspace() {
         else if (s.ui.tool === "measure" || (DRAWING.has(s.ui.tool) && s.scene.solid.shape)) actions.setTool("select");
         return;
       }
-      if (k === "a") return actions.setUI({ atlas: !s.ui.atlas, classroom: false, library: false });
+      if (k === "a") return actions.setUI({ atlas: !s.ui.atlas, teach: false, library: false });
       // L is the load tool on the truss bench; everywhere else it opens the shape library.
-      if (k === "l" && s.scene.mode !== "truss") return actions.setUI({ library: !s.ui.library, atlas: false, classroom: false });
+      if (k === "l" && s.scene.mode !== "truss") return actions.setUI({ library: !s.ui.library, atlas: false, teach: false });
+      if (k === "t") return actions.setUI({ teach: !s.ui.teach, atlas: false, library: false });
       if (k === "f") return bus.dispatchEvent(new Event("frame"));
       if (k === "/") {
         e.preventDefault();
@@ -187,15 +207,16 @@ export default function Workspace() {
           </span>
         </div>
       )}
-      <Demonstration />
-      {!present && <ToolDock />}
-      <TopBar />
+      {!stage && <Demonstration />}
+      {!present && !stage && <ToolDock />}
+      {!stage && <TopBar />}
       <Inspector />
-      <ViewControls />
-      <Timeline />
-      <Status />
+      {!stage && <ViewControls />}
+      {!stage && <Timeline />}
+      {!stage && <Status />}
+      {ready && stage && <StageCaption />}
       {ready && atlas && <AtlasDrawer />}
-      {ready && classroom && <ClassroomDrawer />}
+      {ready && teach && <TeachDrawer />}
       {ready && library && <ShapeLibrary />}
       {ready && palette && <Palette />}
       {/* The binding tether is drawn above every panel so it can reach a chip inside one. */}

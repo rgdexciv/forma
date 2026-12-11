@@ -1,6 +1,6 @@
-// Share links. A scene is deflated and carried in the URL fragment, so a
-// frozen scene can be handed to a class with no server at all. Opening the
-// link makes an independent copy.
+// Share links. A scene is deflated and carried in the URL fragment, so it
+// can be handed to anyone with no server at all. Opening the link makes an
+// independent copy.
 
 import { normalizeScene, uid, type Scene } from "./scene";
 
@@ -75,44 +75,19 @@ export async function decodeScene(data: string): Promise<Scene | null> {
 }
 
 export interface LinkParams {
+  /** A whole scene, deflated. */
   fork?: string;
-  room?: string;
-  scene?: string;
-  /** The task the instructor set. */
-  prompt?: string;
-  /** The instructor's public key: students act only on messages it signed. */
-  hk?: string;
-  /** Messages older than this are ignored. */
-  since?: number;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Read the link's parameters, keeping only values of the expected shape. */
 export function readLink(): LinkParams {
   const p = new URLSearchParams(location.hash.replace(/^#/, ""));
-  const pick = (name: string, ok: RegExp) => {
-    const v = p.get(name);
-    return v && ok.test(v) ? v : undefined;
-  };
-  const since = Number(p.get("since"));
-  return {
-    fork: pick("fork", /^[zj][A-Za-z0-9_-]{1,700000}$/),
-    room: pick("room", /^[A-Za-z0-9]{6,64}$/),
-    scene: pick("scene", UUID),
-    hk: pick("hk", /^[A-Za-z0-9_-]{80,100}$/),
-    prompt: p.get("prompt")?.slice(0, 300) || undefined,
-    since: Number.isSafeInteger(since) && since > 0 ? since : undefined,
-  };
+  const fork = p.get("fork");
+  return { fork: fork && /^[zj][A-Za-z0-9_-]{1,700000}$/.test(fork) ? fork : undefined };
 }
 
 export function buildLink(params: LinkParams): string {
   const p = new URLSearchParams();
-  if (params.room) p.set("room", params.room);
-  if (params.hk) p.set("hk", params.hk);
-  if (params.since) p.set("since", String(params.since));
-  if (params.scene) p.set("scene", params.scene);
-  if (params.prompt) p.set("prompt", params.prompt);
   if (params.fork) p.set("fork", params.fork);
   return `${location.origin}${location.pathname}#${p.toString()}`;
 }
