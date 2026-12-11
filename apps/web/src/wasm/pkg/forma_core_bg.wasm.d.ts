@@ -26,6 +26,7 @@ export const engine_history_status: (a: number, b: number) => void;
 export const engine_history_undo: (a: number, b: number) => void;
 export const engine_lattice_build: (a: number, b: number) => void;
 export const engine_len: (a: number, b: number, c: number) => number;
+export const engine_mass_properties: (a: number, b: number, c: number) => void;
 export const engine_metrics: (a: number, b: number) => void;
 export const engine_minimize: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => void;
 export const engine_new: () => number;
@@ -38,6 +39,7 @@ export const engine_sample: (a: number, b: number, c: number, d: number, e: numb
 export const engine_set_profile: (a: number, b: number, c: number) => number;
 export const engine_set_shape: (a: number, b: number, c: number) => number;
 export const engine_shape_build: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const engine_shape_section: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
 export const engine_shapes_catalog: (a: number) => void;
 export const engine_shapes_search: (a: number, b: number, c: number, d: number, e: number) => void;
 export const engine_slice: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;

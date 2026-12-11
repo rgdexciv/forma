@@ -895,3 +895,176 @@ test("a phone remote steers the big screen, and only with the key from its code"
   await page.evaluate(() => window.__forma.stopRemote());
   await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("off");
 });
+
+// ------------------------------------------------------------ engineer's tools
+
+test("units and precision: notation, places and angles reach the readouts, and persist", async ({ page }) => {
+  await open(page);
+  await tid(page, "start-box").click();
+  await settle(page);
+  await expect(tid(page, "m-volume")).toHaveText("60.00");
+  await tid(page, "numbers-open").click();
+  const menu = tid(page, "numbers-menu");
+  await menu.getByRole("radio", { name: "Radians" }).click();
+  await expect(tid(page, "numbers-sample")).toContainText("0.524 rad");
+  await menu.getByRole("radio", { name: "Scientific" }).click();
+  await expect(tid(page, "m-volume")).toHaveText("6.00 × 10¹");
+  await menu.getByRole("radio", { name: "4", exact: true }).click();
+  await expect(tid(page, "m-volume")).toHaveText("6.0000 × 10¹");
+  await menu.getByRole("radio", { name: "Engineering" }).click();
+  await expect(tid(page, "m-surface-area")).toHaveText("94.0000");
+  await menu.getByRole("radio", { name: "Significant figures" }).click();
+  await menu.getByRole("radio", { name: "3", exact: true }).click();
+  await expect(tid(page, "m-volume")).toHaveText("60.0");
+  // Engineering notation keeps powers of ten in steps of three.
+  await expect(tid(page, "numbers-sample")).toContainText("524 × 10⁻³ rad");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  // Kept in this browser.
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.waitForSelector('[data-testid="workspace"][data-ready="true"]', { timeout: 90_000 });
+  await expect(tid(page, "m-volume")).toHaveText("60.0");
+  expect(await state(page, "s.ui.prefs.numbers")).toEqual({ places: 3, count: "sf", notation: "eng", angle: "rad" });
+  await tid(page, "numbers-open").click();
+  await tid(page, "numbers-reset").click();
+  await expect(tid(page, "m-volume")).toHaveText("60.00");
+});
+
+test("mass properties: a steel box to the formula, then water, then a library cube and sphere", async ({ page }) => {
+  await open(page);
+  await tid(page, "start-box").click();
+  await settle(page);
+  // 4 × 3 × 5 cm of steel: 7850 kg/m³ × 60 cm³.
+  const m = 7850 * 60e-6;
+  await expect(tid(page, "mp-mass")).toHaveText(m.toFixed(2));
+  await expect(tid(page, "mp-c-z")).toHaveText("2.50");
+  await expect(tid(page, "mp-i-xx")).toHaveText(((m * (9 + 25)) / 12).toFixed(2));
+  await expect(tid(page, "mp-i-zz")).toHaveText(((m * (16 + 9)) / 12).toFixed(2));
+  await expect(tid(page, "mp-i-xy")).toHaveText("0.00");
+  // Smallest principal moment is about z, the long side.
+  await expect(tid(page, "mp-i1")).toHaveText(((m * 25) / 12).toFixed(2));
+  await expect(tid(page, "mp-k1")).toHaveText(Math.sqrt(25 / 12).toFixed(2));
+  await expect(tid(page, "mp-note")).toContainText("Exact");
+  await tid(page, "mp-material").selectOption("water");
+  await expect(tid(page, "mp-mass")).toHaveText("0.06");
+  await tid(page, "mp-material").selectOption("custom");
+  await type(page, "mp-density", "2000");
+  await expect(tid(page, "mp-mass")).toHaveText("0.12");
+
+  await page.evaluate(() => window.__forma.shape(window.__forma.findShape("cube")));
+  await settle(page);
+  const cube = await page.evaluate(() => window.__forma.store.getState().shape.facts.find((f: { label: string }) => f.label === "Volume").value);
+  await expect(tid(page, "mp-volume")).toHaveText(cube.toFixed(2));
+  await expect(tid(page, "mp-note")).toContainText("every face is flat");
+
+  await page.evaluate(() => window.__forma.shape(window.__forma.findShape("sphere")));
+  await settle(page);
+  await expect(tid(page, "mp-note")).toContainText("drawn mesh");
+  const [exact, mesh] = await page.evaluate(() => {
+    const s = window.__forma.store.getState();
+    const v = s.shape.facts.find((f: { label: string }) => f.label === "Volume").value;
+    return [v, Number(document.querySelector('[data-testid="mp-volume"]')!.textContent)];
+  });
+  expect(Math.abs(mesh - exact) / exact).toBeLessThan(0.01);
+});
+
+test("section through a closed shape: an annulus with its hole, a handle that moves it, and the layers", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__forma.shape(window.__forma.findShape("torus")));
+  await settle(page);
+  await page.keyboard.press("x");
+  await expect(tid(page, "layer-section")).toHaveAttribute("aria-pressed", "true");
+  await expect(tid(page, "cut-summary")).toContainText("one hole");
+  // A level cut through the middle of a torus is an annulus: 4πRr.
+  const area = await state<number>(page, "s.ui.cutInfo.area");
+  expect(Math.abs(area - 4 * Math.PI * 1.2 * 0.45) / area).toBeLessThan(2e-3);
+  await expect(tid(page, "cut-area")).toHaveText(area.toFixed(2));
+  // Up the handle: higher on the tube the ring is narrower, 4πR√(r² − h²).
+  // The overlay places the handle on the next frame.
+  await expect.poll(async () => (await tid(page, "handle-cut").boundingBox())?.x ?? 0).toBeGreaterThan(40);
+  await pull(page, "handle-cut", 0.3);
+  await expect.poll(() => state<number>(page, "s.ui.cut.z")).toBeGreaterThan(0.75);
+  const z = (await state<number>(page, "s.ui.cut.z")) * 0.9 - 0.45;
+  await expect.poll(() => state<number>(page, "s.ui.cutInfo.area")).toBeLessThan(area * 0.9);
+  const ring = await state<number>(page, "s.ui.cutInfo.area");
+  expect(Math.abs(ring - 4 * Math.PI * 1.2 * Math.sqrt(0.45 ** 2 - z * z)) / ring).toBeLessThan(5e-3);
+  await tid(page, "handle-cut").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => state<number>(page, "s.ui.cut.z")).toBeCloseTo(z / 0.9 + 0.5 - 0.1, 6);
+  // Tilted on edge through the axis: two discs, the tube's own circles.
+  await page.evaluate(() => window.__forma.actions.setUI({ cut: { z: 0.5, tilt: 90, yaw: 0 } }));
+  await expect(tid(page, "cut-summary")).toContainText("2 pieces");
+  expect(Math.abs((await state<number>(page, "s.ui.cutInfo.area")) - 2 * Math.PI * 0.45 ** 2)).toBeLessThan(0.02);
+
+  // Bounding box with its sizes, the axes, and corners only where faces are flat.
+  await page.keyboard.press("b");
+  await expect(tid(page, "box-x")).toContainText(`${(2 * (1.2 + 0.45)).toFixed(2)}`);
+  await expect(tid(page, "box-z")).toContainText("0.90");
+  await tid(page, "layer-axes").click();
+  await expect(tid(page, "axis-z")).toBeVisible();
+  await expect(tid(page, "layer-corners")).toBeDisabled();
+  await page.evaluate(() => window.__forma.shape(window.__forma.findShape("cube")));
+  await settle(page);
+  await tid(page, "layer-corners").click();
+  expect(await state(page, "s.shape.corners")).toBe(8);
+  await expect(tid(page, "layer-corners")).toHaveAttribute("aria-pressed", "true");
+  // An open surface has no inside to cut.
+  await page.evaluate(() => window.__forma.shape(window.__forma.findShape("mobius-strip") ?? "mobius-strip"));
+  await settle(page);
+  await expect(tid(page, "layer-section")).toBeDisabled();
+  await expect(tid(page, "cut-area")).toHaveCount(0);
+});
+
+test("the angle tool reads the angle at a corner; dimensions and axes can be hidden and shown", async ({ page }) => {
+  await open(page);
+  await tid(page, "start-box").click();
+  await settle(page);
+  await page.keyboard.press("n");
+  await expect(tid(page, "tool-angle")).toHaveAttribute("aria-pressed", "true");
+  // The diagonal of the base against its long side: atan(3/4).
+  for (const p of [
+    [2, 1.5, 0],
+    [-2, -1.5, 0],
+    [2, -1.5, 0],
+  ]) {
+    const q = await project(page, p[0], p[1], p[2]);
+    await page.mouse.move(q.x + 4, q.y - 3);
+    await page.mouse.click(q.x + 4, q.y - 3);
+  }
+  await expect(tid(page, "protractor")).toContainText(`${((Math.atan(3 / 4) * 180) / Math.PI).toFixed(1)}°`);
+  await expect(tid(page, "protractor")).toContainText("arms 5.00 and 4.00 cm");
+  await page.evaluate(() => window.__forma.actions.setPrefs({ numbers: { places: null, count: "dp", notation: "fixed", angle: "rad" } }));
+  await expect(tid(page, "protractor")).toContainText(`${Math.atan(3 / 4).toFixed(3)} rad`);
+  await page.keyboard.press("Escape");
+  await expect(tid(page, "protractor")).toHaveCount(0);
+  expect(await state(page, "s.ui.tool")).toBe("select");
+
+  await expect(tid(page, "dim-width")).toBeVisible();
+  await page.keyboard.press("d");
+  await expect(tid(page, "dim-width")).toHaveCount(0);
+  await page.keyboard.press("d");
+  await expect(tid(page, "dim-width")).toBeVisible();
+  await tid(page, "layer-axes").click();
+  await expect(tid(page, "axis-x")).toBeVisible();
+});
+
+test("grid and snap: a finer step and a coarser angle step change what drawing lands on", async ({ page }) => {
+  await open(page);
+  await tid(page, "grid-open").click();
+  const menu = tid(page, "grid-menu");
+  await menu.getByRole("radio", { name: "0.5", exact: true }).click();
+  await menu.getByRole("radio", { name: "45°" }).click();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press("r");
+  await drag(page, [0.1, -0.1], [2.3, 1.2]);
+  expect(await state(page, "[s.scene.solid.shape.w, s.scene.solid.shape.d]")).toEqual([2.5, 1]);
+  await page.keyboard.press("g");
+  await drag(page, [-4, 0], [-2.6, 0.9]);
+  // The corner points 33° round: in steps of 45° it lands on 45°.
+  expect(await state<number>(page, "s.scene.solid.shape.rotation")).toBeCloseTo(Math.PI / 4, 9);
+  expect(await state(page, "[s.ui.prefs.grid, s.ui.prefs.angleSnap]")).toEqual([0.5, 45]);
+});

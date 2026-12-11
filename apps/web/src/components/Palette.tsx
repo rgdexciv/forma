@@ -39,7 +39,7 @@ function useCommands(): Command[] {
         else if ("study" in i) solid && out.push({ id: `study-${i.study}`, group: `${bench.label} tools`, name: i.name, about: i.about, icon: i.icon, run: () => actions.setSolidView(i.study) });
         else if (i.layer !== "eigen") {
           const l = i.layer;
-          out.push({ id: `layer-${l}`, group: `${bench.label} tools`, name: `${ui.layers[l] ? "Hide" : "Show"} ${i.name.toLowerCase()}`, about: i.about, icon: i.icon, run: () => actions.toggleLayer(l) });
+          out.push({ id: `layer-${l}`, group: `${bench.label} tools`, name: `${ui.layers[l] ? "Hide" : "Show"} ${i.name.toLowerCase()}`, about: i.about, key: i.key, icon: i.icon, run: () => actions.toggleLayer(l) });
         }
       }
     for (const b of BENCHES) if (b.value !== mode) out.push({ id: `bench-${b.value}`, group: "Benches", name: `Open ${b.label}`, about: b.about, icon: b.icon, run: () => actions.setMode(b.value) });
@@ -64,6 +64,7 @@ function useCommands(): Command[] {
         if (ui.style !== v) out.push({ id: `style-${v}`, group: "View", name, words: "style material opaque wireframe render", run: () => actions.setUI({ style: v }) });
     out.push({ id: "theme", group: "View", name: ui.theme === "dark" ? "Light canvas" : "Dark canvas", words: "theme mode night", run: () => actions.setTheme(ui.theme === "dark" ? "light" : "dark") });
     out.push({ id: "inspector", group: "View", name: ui.inspector ? "Hide the inspector" : "Show the inspector", words: "panel focus full screen", key: "\\", run: () => actions.setUI({ inspector: !ui.inspector }) });
+    out.push({ id: "numbers", group: "View", name: "Units and precision", words: "decimal places significant figures scientific engineering notation radians degrees format", run: () => document.querySelector<HTMLElement>('[data-testid="numbers-open"]')?.click() });
     out.push({ id: "present", group: "View", name: ui.present ? "Leave presentation mode" : "Presentation mode", words: "projector large type", run: () => actions.setPresent(!ui.present) });
     if (hist.canUndo) out.push({ id: "undo", group: "Workspace", name: `Undo${hist.undoLabel ? `: ${hist.undoLabel}` : ""}`, key: "Ctrl Z", run: () => actions.undo() });
     if (hist.canRedo) out.push({ id: "redo", group: "Workspace", name: `Redo${hist.redoLabel ? `: ${hist.redoLabel}` : ""}`, key: "Ctrl Y", run: () => actions.redo() });

@@ -27,6 +27,7 @@ export interface LayerDef {
   name: string;
   about: string;
   icon: ReactNode;
+  key?: string;
 }
 export type Item = ToolDef | StudyDef | LayerDef;
 
@@ -59,6 +60,7 @@ export const TOOLSET: Record<Mode, { title: string; items: Item[] }[]> = {
         { tool: "select", name: "Select", about: "Drag handles, or type into a dimension.", hint: "Drag a handle, or type into a dimension. Hold Alt to move without snapping.", key: "V", icon: <I.Select /> },
         { tool: "pull", name: "Pull", about: "Drag the shape upward into a solid.", hint: "Drag the shape upward to give it height.", key: "P", icon: <I.Pull /> },
         { tool: "measure", name: "Measure", about: "The distance between any two points. Corners and midpoints are magnetic.", hint: "Click two points. Corners, midpoints and edges are magnetic.", key: "M", icon: <I.Measure /> },
+        { tool: "angle", name: "Angle", about: "The angle at a corner, between any two points. Corners and midpoints are magnetic.", hint: "Click a point, then the corner, then a second point. Esc puts the tool away.", key: "N", icon: <I.Angle /> },
         orbit,
       ],
     },
@@ -69,6 +71,13 @@ export const TOOLSET: Record<Mode, { title: string; items: Item[] }[]> = {
         { study: "unfold", name: "Net", about: "Open the solid out flat.", icon: <I.Net /> },
         { study: "slice", name: "Slice", about: "Cut with a plane at any height and angle.", icon: <I.Slice /> },
         { study: "optimize", name: "Least area", about: "Find the shape that needs the least material for its volume.", icon: <I.Optimize /> },
+      ],
+    },
+    {
+      title: "Show",
+      items: [
+        { layer: "dims", name: "Dimensions", about: "The sizes written on the model. Type into one to change it.", icon: <I.Dimensions />, key: "D" },
+        { layer: "axes", name: "Axes", about: "The x, y and z axes from the origin.", icon: <I.Axes /> },
       ],
     },
   ],
@@ -129,21 +138,41 @@ export const TOOLSET: Record<Mode, { title: string; items: Item[] }[]> = {
   shapes: [
     { title: "Tools", items: [{ ...look, name: "Look", about: "Drag to turn the view around the shape.", hint: "Drag to orbit, scroll to zoom. Press L to open the library." }, orbit] },
     {
+      title: "Study",
+      items: [{ layer: "section", name: "Section", about: "Cut a closed shape with a plane and read the section: area, perimeter, centroid, second moments.", icon: <I.Section />, key: "X" }],
+    },
+    {
       title: "Show",
       items: [
         { layer: "faces", name: "Faces", about: "Faces, filled regions and surfaces.", icon: <I.Faces /> },
         { layer: "edges", name: "Edges", about: "Edges, outlines and curves.", icon: <I.Edges /> },
+        { layer: "box", name: "Bounding box", about: "The smallest box square to the axes that holds the shape, with its three sizes.", icon: <I.Bounds />, key: "B" },
+        { layer: "axes", name: "Axes", about: "The x, y and z axes of the shape's own coordinates.", icon: <I.Axes /> },
+        { layer: "corners", name: "Vertices", about: "A point on every corner of a shape with flat faces.", icon: <I.Vertices /> },
       ],
     },
   ],
 };
 
 export const toolsFor = (mode: Mode): ToolDef[] => TOOLSET[mode].flatMap((g) => g.items).filter((i): i is ToolDef => "tool" in i);
+export const layersFor = (mode: Mode): LayerDef[] => TOOLSET[mode].flatMap((g) => g.items).filter((i): i is LayerDef => "layer" in i);
+
+/** Can this layer be shown now? Some need a certain kind of shape. Returns the reason when not. */
+export function layerBlocked(layer: Layer | "eigen", s: State): string | null {
+  if (s.scene.mode !== "shapes") return null;
+  const info = s.shape;
+  if (layer === "section" && !(info?.ok && info.solid)) return "Needs a closed shape, such as a polyhedron or a sphere.";
+  if (layer === "corners" && !(info?.ok && (info.corners ?? 0) > 0)) return "Only for shapes with flat faces and up to 2,500 corners.";
+  if ((layer === "box" || layer === "axes") && !(info?.ok && info.kind !== "hyper")) return "Not for shapes from four or more dimensions.";
+  return null;
+}
+export const layerReady = (layer: Layer | "eigen", s: State) => !layerBlocked(layer, s);
 
 /** What the person at the canvas should do next. */
 export function hintFor(s: State): string {
   const { tool, armed } = s.ui;
   if (armed) return `Click an edge or a face of the model to bind ${armed.name}. Esc cancels.`;
+  if (s.scene.mode === "shapes" && s.ui.layers.section && s.shape?.solid) return "Drag the square handle to move the cutting plane. Tilt and turn it in the panel.";
   if (s.scene.mode === "solid" && tool === "pull") {
     if (s.metrics.solid) return "Drag the square handle to change the height.";
     if (!s.scene.solid.shape) return "Draw a shape first.";

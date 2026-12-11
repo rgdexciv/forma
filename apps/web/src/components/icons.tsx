@@ -152,6 +152,17 @@ export const Orbit = () => (
   </G>
 );
 
+/** A protractor: two arms from a corner, the angle between them filled. */
+export const Angle = () => (
+  <G>
+    <path d="M4 19.500h7.500A7.500 7.500 0 009.300 14.200z" fill="var(--facet)" stroke="none" />
+    <path d="M20.500 19.500H4L15.200 5.200" />
+    <path d="M11.500 19.500a7.500 7.500 0 00-2.200-5.300" strokeWidth="1.200" />
+    <Dot x={15.200} y={5.200} r={1.400} />
+    <Dot x={20.500} y={19.500} r={1.400} />
+  </G>
+);
+
 // ---------------------------------------------------------------- studies
 
 export const Cubes = () => (
@@ -297,7 +308,71 @@ export const Forces = () => (
   </G>
 );
 
+/** A dimension: witness lines, the line between them with its ticks, and the number above. */
+export const Dimensions = () => (
+  <G>
+    <path d="M8.500 4.500h7v4.500h-7z" fill="var(--facet)" />
+    <path d="M4 11v9M20 11v9M4 15.500h16" />
+    <path d="M2.800 16.700l2.400-2.400M18.800 16.700l2.400-2.400" strokeWidth="1.200" />
+  </G>
+);
+/** The x, y and z axes from the origin, drawn as on a drawing board. */
+export const Axes = () => (
+  <G>
+    <path d="M12 13.500V3.500M12 13.500l-8 4.600M12 13.500l8 4.600" />
+    <path d="M10.200 5.300L12 3.500l1.800 1.800M4.900 15.700L4 18.100l2.500.4M17.500 18.500l2.500-.4-.9-2.400" strokeWidth="1.200" />
+    <circle cx="12" cy="13.500" r="2.100" fill="var(--facet)" />
+  </G>
+);
+/** A sphere with the plane's cut through it filled. */
+export const Section = () => (
+  <G>
+    <ellipse cx="12" cy="13" rx="8" ry="2.900" fill="var(--facet)" />
+    <path d="M4 13a8 8 0 0116 0M4 13a8 8 0 0016 0" />
+    <path d="M1.500 13h1.300M21.200 13h1.300" strokeWidth="1.200" />
+  </G>
+);
+/** The box that holds a shape, dashed, with the shape inside. */
+export const Bounds = () => (
+  <G>
+    <path d="M12 8.600l3.400 1.900v3.900L12 16.300l-3.400-1.900v-3.900z" fill="var(--facet)" stroke="none" />
+    <path d={BLOCK} strokeDasharray="2 2.300" strokeWidth="1.200" />
+    <path d="M12 8.600l3.400 1.900v3.900L12 16.300l-3.400-1.900v-3.900zM8.600 10.500L12 12.400l3.400-1.900M12 12.400v3.900" />
+  </G>
+);
+/** Corners picked out on a block. */
+export const Vertices = () => (
+  <G>
+    <path d={BLOCK} strokeWidth="1.100" />
+    <path d={INNER} strokeWidth="1.100" />
+    <Dot x={12} y={3} />
+    <Dot x={4} y={7.500} />
+    <Dot x={4} y={16.500} />
+    <Dot x={12} y={21} />
+    <Dot x={20} y={16.500} />
+    <Dot x={12} y={12} />
+    <circle cx="20" cy="7.500" r="2.400" fill="var(--facet)" />
+  </G>
+);
+
 // ------------------------------------------------------------------- view
+
+/** A vernier calliper: how finely numbers are read. */
+export const Precision = ({ size = 18 }: { size?: number }) => (
+  <G size={size}>
+    <path d="M14.500 9.500h3.800v8.300l-3.800-2.300z" fill="var(--facet)" />
+    <path d="M3 5.500h18v4H3zM3 9.500v9.500l3-2.300V9.500" />
+    <path d="M7 5.500v1.700M10 5.500v1.700M13 5.500v1.700M16 5.500v1.700" strokeWidth="1.100" />
+  </G>
+);
+/** The grid with one step of it measured. */
+export const GridStep = () => (
+  <G>
+    <path d="M8 8h8v8H8z" fill="var(--facet)" stroke="none" />
+    <path d="M8 3v18M16 3v18M3 8h18M3 16h18" strokeWidth="1.200" />
+    <path d="M8 12h8M9.600 10.600L8 12l1.600 1.400M14.400 10.600L16 12l-1.600 1.400" />
+  </G>
+);
 
 export const Snap = () => (
   <G>

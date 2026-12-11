@@ -33,6 +33,8 @@ export class Overlay {
     if (!item) {
       const el = make();
       el.dataset.overlay = id;
+      // Hidden until the next frame places it, so it never flashes in the corner.
+      el.style.visibility = "hidden";
       this.root.appendChild(el);
       item = { el, pos: new Vector3(), dx: 0, dy: 0 };
       this.items.set(id, item);

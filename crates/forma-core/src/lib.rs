@@ -63,6 +63,12 @@ pub enum Group {
     Hyper,
     /// Edges of the same shape, as index pairs in `Indices`.
     HyperEdges,
+    /// A plane's cut through a closed library shape: the filled section.
+    ShapeCut,
+    /// The same cut's outline.
+    ShapeCutLine,
+    /// Corners of a faceted library shape, one point each.
+    ShapeCorners,
 }
 
 /// Which channel of the set. `Indices` and `TriFace` are `u32`, the rest `f32`.
@@ -114,6 +120,11 @@ pub struct Engine {
     hyper_coords: Vec<f32>,
     hyper_tris: Vec<u32>,
     hyper_edges: Vec<u32>,
+    /// The closed library shape in full precision, kept for its mass properties and sections.
+    shape_tri: shapes::kit::TriMesh,
+    shape_cut: MeshBuffers,
+    shape_cut_line: Ribbon,
+    shape_corners: Vec<f32>,
     history: History,
     cache: HashMap<String, Result<Rc<Ast>, ParseError>>,
 }
@@ -212,6 +223,10 @@ impl Engine {
             hyper_coords: Vec::new(),
             hyper_tris: Vec::new(),
             hyper_edges: Vec::new(),
+            shape_tri: shapes::kit::TriMesh::default(),
+            shape_cut: MeshBuffers::default(),
+            shape_cut_line: Ribbon::default(),
+            shape_corners: Vec::new(),
             history: History::default(),
             cache: HashMap::new(),
         }
@@ -257,6 +272,9 @@ impl Engine {
                 Chan::Indices => u32s(&self.hyper_edges),
                 _ => (0, 0),
             },
+            Group::ShapeCut => mesh_chan(&self.shape_cut, None, chan),
+            Group::ShapeCutLine => ribbon_chan(&self.shape_cut_line, chan),
+            Group::ShapeCorners => raw_chan(&self.shape_corners, None, chan),
         }
     }
 
@@ -835,7 +853,11 @@ impl Engine {
         self.hyper_coords.clear();
         self.hyper_tris.clear();
         self.hyper_edges.clear();
-        let (b, _) = match shapes::build(id, &p) {
+        self.shape_tri = shapes::kit::TriMesh::default();
+        self.shape_cut.clear();
+        self.shape_cut_line.clear();
+        self.shape_corners.clear();
+        let (mut b, _) = match shapes::build(id, &p) {
             Ok(r) => r,
             Err(e) => return err_json(e),
         };
@@ -871,7 +893,67 @@ impl Engine {
         }
         let mut info = b.info();
         info["ok"] = json!(true);
+        // Flat faces everywhere: every triangle's corners carry its own normal.
+        let faceted = !m.tri.is_empty()
+            && m.tri.iter().all(|t| {
+                let [a, b2, c] = t.map(|i| m.pos[i as usize]);
+                let n = (b2 - a).cross(c - a).normalize_or_zero();
+                n == DVec3::ZERO || t.iter().all(|&i| m.nrm[i as usize].dot(n) > 1.0 - 1e-9)
+            });
+        if faceted && b.kind == shapes::Kind::Space {
+            let size = b.bounds().map_or(1.0, |(lo, hi)| (hi - lo).max_element().max(1e-9));
+            let mut seen = std::collections::HashSet::new();
+            for p in &m.pos {
+                let k = ((p.x / size * 1e7).round() as i64, (p.y / size * 1e7).round() as i64, (p.z / size * 1e7).round() as i64);
+                if seen.insert(k) {
+                    self.shape_corners.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
+                }
+            }
+            // A corner on every one of thousands of facets is noise, not information.
+            if seen.len() > 2500 {
+                self.shape_corners.clear();
+            }
+        }
+        info["faceted"] = json!(faceted);
+        info["corners"] = json!(self.shape_corners.len() / 3);
+        if b.solid {
+            self.shape_tri = std::mem::take(&mut b.mesh);
+        }
         info.to_string()
+    }
+
+    /// Mass properties per unit density of the solid (`Group::Solid`) or the
+    /// closed library shape (`Group::Shape`), by the divergence theorem.
+    pub fn mass_properties(&self, group: Group) -> String {
+        let props = match group {
+            Group::Solid => match &self.solid {
+                Some(s) => {
+                    let faces: Vec<Vec<DVec3>> = (0..s.faces.len()).map(|f| s.face_points(f)).collect();
+                    geometry::mass::of_polygons(faces.iter().map(|f| f.as_slice()))
+                }
+                None => geometry::mass::MassProps::default(),
+            },
+            Group::Shape => geometry::mass::of_mesh(&self.shape_tri.pos, &self.shape_tri.tri),
+            _ => geometry::mass::MassProps::default(),
+        };
+        serde_json::to_string(&props).unwrap_or_else(|_| err_json("no properties"))
+    }
+
+    /// Cut the closed library shape with a plane. Fills the ShapeCut and
+    /// ShapeCutLine buffers and returns the section's properties.
+    pub fn shape_section(&mut self, px: f64, py: f64, pz: f64, nx: f64, ny: f64, nz: f64) -> String {
+        self.shape_cut.clear();
+        self.shape_cut_line.clear();
+        let (point, normal) = (DVec3::new(px, py, pz), DVec3::new(nx, ny, nz));
+        let s = geometry::cut::cut(&self.shape_tri.pos, &self.shape_tri.tri, point, normal);
+        geometry::cut::fill(&s, point, normal, &mut self.shape_cut);
+        for lp in &s.loops {
+            self.shape_cut_line.polyline(lp, true);
+        }
+        for lp in &s.open {
+            self.shape_cut_line.polyline(lp, false);
+        }
+        serde_json::to_string(&s.props).unwrap_or_else(|_| err_json("no section"))
     }
 
     // ------------------------------------------------------------- history --
@@ -902,5 +984,54 @@ impl Engine {
 
     pub fn history_clear(&mut self) {
         self.history.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn val(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn mass_and_section_of_a_library_cube() {
+        let mut e = Engine::new();
+        let info = val(&e.shape_build("cube", "{}"));
+        assert_eq!(info["ok"], true);
+        assert_eq!(info["faceted"], true);
+        assert_eq!(info["corners"], 8);
+        assert_eq!(e.len(Group::ShapeCorners, Chan::Positions), 24);
+        let m = val(&e.mass_properties(Group::Shape));
+        assert_eq!(m["ok"], true);
+        let b = m["bounds"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect::<Vec<_>>();
+        let a = b[3] - b[0];
+        let v = m["volume"].as_f64().unwrap();
+        assert!((v - a * a * a).abs() < 1e-9 * a * a * a);
+        let i0 = m["principal"][0].as_f64().unwrap();
+        assert!((i0 - v * a * a / 6.0).abs() < 1e-9 * i0);
+        let c = [(b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, (b[2] + b[5]) / 2.0];
+        let s = val(&e.shape_section(c[0], c[1], c[2], 0.0, 0.0, 1.0));
+        assert!((s["area"].as_f64().unwrap() - a * a).abs() < 1e-9);
+        assert!(e.len(Group::ShapeCut, Chan::Indices) > 0);
+        assert!(e.len(Group::ShapeCutLine, Chan::Positions) > 0);
+        // A smooth shape is not faceted and shows no corners.
+        let sphere = val(&e.shape_build("sphere", "{}"));
+        assert_eq!(sphere["faceted"], false);
+        assert_eq!(sphere["corners"], 0);
+        assert_eq!(e.len(Group::ShapeCut, Chan::Indices), 0);
+    }
+
+    #[test]
+    fn mass_of_the_drawn_solid() {
+        let mut e = Engine::new();
+        assert!(e.set_shape(r#"{"kind":"rectangle","cx":1,"cy":2,"w":4,"d":3,"angle":0}"#));
+        assert!(e.extrude(5.0));
+        let m = val(&e.mass_properties(Group::Solid));
+        assert!((m["volume"].as_f64().unwrap() - 60.0).abs() < 1e-9);
+        let c: Vec<f64> = m["centroid"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        assert!((c[0] - 1.0).abs() < 1e-9 && (c[1] - 2.0).abs() < 1e-9 && (c[2] - 2.5).abs() < 1e-9);
+        assert!((m["inertia"][8].as_f64().unwrap() - 60.0 * 25.0 / 12.0).abs() < 1e-9);
     }
 }

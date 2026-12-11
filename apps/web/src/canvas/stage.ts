@@ -79,7 +79,7 @@ const vec3 = (c: RGB) => new Vector3(c[0], c[1], c[2]);
 export const BEHIND = 1;
 export const seenThrough = (o: Object3D) => o.layers.enable(BEHIND);
 
-const DRAW_TOOLS = new Set<Tool>(["sketch", "rect", "circle", "ngon", "node", "measure"]);
+const DRAW_TOOLS = new Set<Tool>(["sketch", "rect", "circle", "ngon", "node", "measure", "angle"]);
 export const VIEWPOINTS = { iso: ISO, top: TOP, front: FRONT, right: RIGHT, back: BACK, left: LEFT, bottom: BOTTOM };
 export type Viewpoint = keyof typeof VIEWPOINTS;
 
@@ -171,6 +171,7 @@ export class Stage {
         uFocus: { value: new Vector3() },
         uCursor: { value: new Vector4(0, 0, 1, 0) },
         uReveal: { value: 1 },
+        uStep: { value: 1 },
         uWpp: { value: 0.02 },
         uFade: { value: 80 },
         uMinor: { value: 0.16 },
@@ -454,6 +455,7 @@ export class Stage {
 
   private onState(s: State) {
     if (!s.ready) return;
+    this.gridMat.uniforms.uStep.value = s.scene.mode === "solid" ? s.ui.prefs.grid : 1;
     if (s.scene.mode !== this.activeMode) {
       this.active?.cancel?.();
       this.active?.exit();

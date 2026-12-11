@@ -2,7 +2,9 @@
 
 import { BookOpen, Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { fixed, short } from "@/lib/format";
+import { degText, num, short } from "@/lib/format";
+import { Group } from "@/wasm/forma";
+import { exactCylinder, Properties } from "./Properties";
 import { isClosedShape, MEASURES, setMeasure, shapeCentre } from "@/store/measures";
 import type { MeasureId, SolidScene } from "@/store/scene";
 import { actions, getCore, useStore } from "@/store/store";
@@ -123,7 +125,7 @@ function OptimizeStudy({ solid }: { solid: SolidScene }) {
   return (
     <div>
       <p className="mb-2 text-ink-2">
-        Volume is held at <span className="num text-ink">{fixed(V)}</span> {solid.unit}
+        Volume is held at <span className="num text-ink">{num(V)}</span> {solid.unit}
         {"³"}. Drag along the curve: the height follows.
       </p>
       {!round && (
@@ -149,16 +151,16 @@ function OptimizeStudy({ solid }: { solid: SolidScene }) {
           best={best}
           xName={<span className="math">{sym}</span>}
           yName="Surface area"
-          label={`Surface area against ${sym}. Now ${fixed(now)}, minimum ${fixed(best.y)} at ${sym} = ${fixed(best.x)}.`}
+          label={`Surface area against ${sym}. Now ${num(now)}, minimum ${num(best.y)} at ${sym} = ${num(best.x)}.`}
           testId="optimize-graph"
           onMove={(v) => apply(v, { label: "Vary base", key: "drag:optimize" })}
           onEnd={actions.seal}
         />
       </div>
       <div className="mt-2">
-        <Readout label="Surface area now" value={fixed(now)} unit={`${solid.unit}²`} testId="sa-now" />
-        <Readout label="Least possible" value={fixed(best.y)} unit={`${solid.unit}²`} testId="sa-min" />
-        <Readout label={`at ${sym}`} value={fixed(best.x)} unit={solid.unit} testId="x-min" />
+        <Readout label="Surface area now" value={num(now)} unit={`${solid.unit}²`} testId="sa-now" />
+        <Readout label="Least possible" value={num(best.y)} unit={`${solid.unit}²`} testId="sa-min" />
+        <Readout label={`at ${sym}`} value={num(best.x)} unit={solid.unit} testId="x-min" />
       </div>
       {derivative && (
         <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-ink-2">
@@ -208,13 +210,13 @@ function Study({ solid }: { solid: SolidScene }) {
     const names = ["", "", "", "triangle", "quadrilateral", "pentagon", "hexagon"];
     return (
       <Section title="Cross-section">
-        <Headline label="Area of the cut" value={fixed(section.area)} unit={`${solid.unit}²`} testId="slice-area" hot />
+        <Headline label="Area of the cut" value={num(section.area)} unit={`${solid.unit}²`} testId="slice-area" hot />
         <div className="mb-2 mt-1.5">
-          <Readout label="Perimeter of the cut" value={fixed(section.perimeter)} unit={solid.unit} testId="slice-perimeter" />
+          <Readout label="Perimeter of the cut" value={num(section.perimeter)} unit={solid.unit} testId="slice-perimeter" />
         </div>
         <Dial name="Height" reading={`${short(solid.slice.z * solid.height)} ${solid.unit}`} label="Height of the cut" testId="slice-z" value={solid.slice.z} min={0} max={1} step={0.01} onChange={(z) => set({ slice: { ...solid.slice, z } }, "slice-z")} onEnd={actions.seal} />
-        <Dial name="Tilt" reading={`${short(solid.slice.tilt, 0)}°`} label="Tilt of the cut" testId="slice-tilt" value={solid.slice.tilt} min={0} max={85} step={1} onChange={(tilt) => set({ slice: { ...solid.slice, tilt } }, "slice-tilt")} onEnd={actions.seal} />
-        <Dial name="Turn" reading={`${short(solid.slice.yaw, 0)}°`} label="Turn of the cut" value={solid.slice.yaw} min={0} max={360} step={5} onChange={(yaw) => set({ slice: { ...solid.slice, yaw } }, "slice-yaw")} onEnd={actions.seal} />
+        <Dial name="Tilt" reading={degText(solid.slice.tilt, 0)} label="Tilt of the cut" testId="slice-tilt" value={solid.slice.tilt} min={0} max={85} step={1} onChange={(tilt) => set({ slice: { ...solid.slice, tilt } }, "slice-tilt")} onEnd={actions.seal} />
+        <Dial name="Turn" reading={degText(solid.slice.yaw, 0)} label="Turn of the cut" value={solid.slice.yaw} min={0} max={360} step={5} onChange={(yaw) => set({ slice: { ...solid.slice, yaw } }, "slice-yaw")} onEnd={actions.seal} />
         <p className="mt-1 text-ink-2" data-answer="">
           {section.loops === 0
             ? "The plane misses the solid."
@@ -230,9 +232,9 @@ function Study({ solid }: { solid: SolidScene }) {
   if (solid.view === "unfold") {
     return (
       <Section title="Net">
-        <Headline label="Area of the net" value={fixed(metrics.surface_area)} unit={`${solid.unit}²`} testId="net-area" hot />
+        <Headline label="Area of the net" value={num(metrics.surface_area)} unit={`${solid.unit}²`} testId="net-area" hot />
         <div className="mb-2 mt-1.5">
-          <Readout label="Volume it encloses" value={fixed(metrics.volume)} unit={`${solid.unit}³`} />
+          <Readout label="Volume it encloses" value={num(metrics.volume)} unit={`${solid.unit}³`} />
         </div>
         <Dial name="Unfolded" reading={`${Math.round(solid.unfold * 100)}%`} label="Unfold" testId="unfold-t" value={solid.unfold} min={0} max={1} step={0.01} onChange={(unfold) => set({ unfold }, "unfold")} onEnd={actions.seal} />
         <div className="my-2">
@@ -262,7 +264,7 @@ function Study({ solid }: { solid: SolidScene }) {
         </p>
         <p className="text-ink-2">
           Each cube is 1 {solid.unit}
-          {"³"}. Only whole cubes are counted{Math.abs(cubes.count - metrics.volume) > 1e-6 ? `, so the count falls short of the exact volume, ${fixed(metrics.volume)} ${solid.unit}³` : ""}.
+          {"³"}. Only whole cubes are counted{Math.abs(cubes.count - metrics.volume) > 1e-6 ? `, so the count falls short of the exact volume, ${num(metrics.volume)} ${solid.unit}³` : ""}.
         </p>
       </Section>
     );
@@ -289,6 +291,19 @@ function Small({ label, value, unit, testId }: { label: string; value: string; u
       </div>
     </div>
   );
+}
+
+/** Mass properties of the solid on the table, read from the engine once per change of shape. */
+function SolidProperties({ solid }: { solid: SolidScene }) {
+  const rev = useStore((s) => s.rev);
+  const sh = solid.shape;
+  const props = useMemo(() => {
+    // The engine draws a circle as a fine polygon: the cylinder's own values are exact.
+    if (sh?.kind === "circle") return exactCylinder(sh.r, solid.height, sh.cx, sh.cy);
+    return getCore().massProperties(Group.Solid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rev]);
+  return <Properties props={props} unit={solid.unit} note={sh?.kind === "circle" ? "Exact, from the cylinder's own formulas." : "Exact: integrated over the flat faces of the solid by the divergence theorem."} />;
 }
 
 export function SolidPanel() {
@@ -345,10 +360,10 @@ export function SolidPanel() {
           <>
             {metrics.solid ? (
               <>
-                <Headline label="Volume" value={fixed(metrics.volume)} unit={`${solid.unit}³`} testId="m-volume" />
+                <Headline label="Volume" value={num(metrics.volume)} unit={`${solid.unit}³`} testId="m-volume" />
                 <div className="mt-2 grid grid-cols-2 gap-x-5">
-                  <Small label="Base area" value={fixed(metrics.base_area)} unit={`${solid.unit}²`} testId="m-base-area" />
-                  <Small label="Surface area" value={fixed(metrics.surface_area)} unit={`${solid.unit}²`} testId="m-surface-area" />
+                  <Small label="Base area" value={num(metrics.base_area)} unit={`${solid.unit}²`} testId="m-base-area" />
+                  <Small label="Surface area" value={num(metrics.surface_area)} unit={`${solid.unit}²`} testId="m-surface-area" />
                 </div>
                 {sh.kind !== "circle" && sh.kind !== "spline" && (
                   <p className="mt-2.5 text-ink-3">
@@ -358,7 +373,7 @@ export function SolidPanel() {
               </>
             ) : (
               <>
-                <Headline label="Area" value={fixed(metrics.base_area)} unit={`${solid.unit}²`} testId="m-base-area" />
+                <Headline label="Area" value={num(metrics.base_area)} unit={`${solid.unit}²`} testId="m-base-area" />
                 <p className="mt-2 text-ink-2">Drag the square handle upward to pull this shape into a solid.</p>
               </>
             )}
@@ -395,6 +410,9 @@ export function SolidPanel() {
           ))}
         </Section>
       )}
+
+      {/* Reference numbers for engineering: below the equations, which are what this bench is for. */}
+      {closed && metrics.solid && <SolidProperties solid={solid} />}
     </>
   );
 }

@@ -20,7 +20,7 @@ import { StageCaption, TeachDrawer } from "./Teach";
 import { lesson, remote } from "@/store/teach";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
-import { toolsFor } from "./toolset";
+import { layerReady, layersFor, toolsFor } from "./toolset";
 
 const VIEW_KEYS: Record<string, Viewpoint> = { "0": "iso", "1": "top", "2": "front", "3": "right", "4": "bottom" };
 
@@ -112,7 +112,7 @@ export default function Workspace() {
             return { x: p.x + r.left, y: p.y + r.top };
           },
           wpp: () => st.wpp,
-          pose: () => ({ polar: st.rig.polar, az: st.rig.az, dist: st.rig.dist }),
+          pose: () => ({ polar: st.rig.polar, az: st.rig.az, dist: st.rig.dist, moving: { ...(st.rig as unknown as { spin: object }).spin, busy: (st.rig as unknown as { busy: boolean }).busy, pending: (st.rig as unknown as { pending: number }).pending } }),
           settled: () => !st.rig.moving && !actions.animating(),
           trussHeat: () => {
             const scalars = core.f32(Group.Truss, Chan.Scalars);
@@ -174,7 +174,7 @@ export default function Workspace() {
       const s = useStore.getState();
       if (e.key === "Escape") {
         if (s.ui.armed || s.ui.pending) actions.setUI({ armed: null, pending: null });
-        else if (s.ui.tool === "measure" || (DRAWING.has(s.ui.tool) && s.scene.solid.shape)) actions.setTool("select");
+        else if (s.ui.tool === "measure" || s.ui.tool === "angle" || (DRAWING.has(s.ui.tool) && s.scene.solid.shape)) actions.setTool("select");
         return;
       }
       if (k === "a") return actions.setUI({ atlas: !s.ui.atlas, teach: false, library: false });
@@ -190,7 +190,9 @@ export default function Workspace() {
       if (k === "5") return actions.setUI({ parallel: !s.ui.parallel });
       if (VIEW_KEYS[k]) return canvas()?.lookFrom(VIEW_KEYS[k]);
       const def = toolsFor(s.scene.mode).find((t) => t.key.toLowerCase() === k);
-      if (def) actions.setTool(def.tool);
+      if (def) return actions.setTool(def.tool);
+      const layer = layersFor(s.scene.mode).find((l) => l.key?.toLowerCase() === k);
+      if (layer && layer.layer !== "eigen" && layerReady(layer.layer, s)) actions.toggleLayer(layer.layer);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);

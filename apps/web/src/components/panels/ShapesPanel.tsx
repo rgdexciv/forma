@@ -2,9 +2,12 @@
 
 import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from "lucide-react";
 import { useMemo } from "react";
+import { degText, isDefaultNumbers, num, numberPrefs, rad } from "@/lib/format";
+import { LENGTH_UNITS } from "@/lib/mass";
 import { actions, getCore, useStore } from "@/store/store";
-import { shapeTitle, type ShapeFact, type ShapeParam, type ShapeSpec } from "@/wasm/forma";
-import { Dial, IconButton, Section, Segmented, Toggle } from "../ui";
+import { Group, shapeTitle, type ShapeFact, type ShapeInfo, type ShapeParam, type ShapeSpec } from "@/wasm/forma";
+import { Dial, Headline, IconButton, Readout, Section, Segmented, Toggle } from "../ui";
+import { Properties } from "./Properties";
 
 const UNIT: Record<ShapeFact["unit"], string> = { "": "", len: "units", area: "units²", vol: "units³", deg: "°", count: "" };
 
@@ -81,8 +84,19 @@ function ParamControl({ p, value }: { p: ShapeParam; value: number }) {
   return <Dial name={p.name} reading={paramReading(p, value)} label={p.name} testId={`param-${p.key}`} value={value} min={p.min} max={p.max} step={p.step} onChange={set} onEnd={end} />;
 }
 
+/** A fact in the chosen number style; left at the default it keeps ten significant figures. */
+function factReading(v: number, unit: ShapeFact["unit"]): [string, string] {
+  if (unit === "count") return [factNumber(v, unit), ""];
+  const exact = isDefaultNumbers();
+  if (unit === "deg") {
+    if (numberPrefs().angle === "rad") return [exact ? factNumber(rad(v), "") : num(rad(v), 6), " rad"];
+    return [exact ? factNumber(v, unit) : num(v, 6), "°"];
+  }
+  return [exact ? factNumber(v, unit) : num(v, 6), UNIT[unit]];
+}
+
 function Fact({ f }: { f: ShapeFact }) {
-  const unit = UNIT[f.unit];
+  const [text, unit] = f.value !== undefined ? factReading(f.value, f.unit) : ["", UNIT[f.unit]];
   return (
     <div className="border-t border-rule py-[0.45em] first:border-t-0" data-fact={f.label}>
       <div className="flex items-baseline justify-between gap-3">
@@ -90,9 +104,9 @@ function Fact({ f }: { f: ShapeFact }) {
         {f.value !== undefined ? (
           <span className="num shrink-0 whitespace-nowrap text-right">
             <span className="font-semibold" data-answer="">
-              {factNumber(f.value, f.unit)}
+              {text}
             </span>
-            {unit && unit !== "°" && <span className="ml-1 text-ink-3">{unit}</span>}
+            {unit && unit !== "°" && <span className="ml-1 text-ink-3">{unit.trim()}</span>}
             {unit === "°" && <span className="text-ink-3">°</span>}
           </span>
         ) : (
@@ -129,6 +143,70 @@ function neighbours(spec: ShapeSpec): [ShapeSpec | undefined, ShapeSpec | undefi
   return [all[i - 1], all[i + 1]];
 }
 
+/** The plane through a closed shape and the figure it cuts. */
+function CutStudy({ info }: { info: ShapeInfo }) {
+  const cut = useStore((s) => s.ui.cut);
+  const c = useStore((s) => s.ui.cutInfo);
+  const step = useStore((s) => s.ui.prefs.angleSnap) || 1;
+  const set = (patch: Partial<typeof cut>) => actions.setUI({ cut: { ...cut, ...patch } });
+  const b = info.bounds ?? [0, 0, 0, 0, 0, 1];
+  const z = b[2] + (b[5] - b[2]) * cut.z;
+  const u = "units";
+  return (
+    <Section title="Section" aside={<span className="text-ink-3">plane figure</span>}>
+      <Headline label="Area of the cut" value={c ? num(c.area) : "—"} unit={`${u}²`} testId="cut-area" hot />
+      <div className="mb-1.5 mt-1.5">
+        <Readout label="Perimeter" value={c ? num(c.perimeter) : "—"} unit={u} testId="cut-perimeter" />
+        {c && c.area > 0 && (
+          <>
+            <Readout label="Centroid" value={`(${c.centroid.map((x) => num(x)).join(", ")})`} testId="cut-centroid" />
+            <div className="mt-1 border-t border-rule pt-1 text-ink-2">Second moments of area, {u}⁴</div>
+            <Readout label={<span className="math">I<sub>u</sub></span>} value={num(c.iu)} testId="cut-iu" />
+            <Readout label={<span className="math">I<sub>v</sub></span>} value={num(c.iv)} testId="cut-iv" />
+            <Readout label={<span className="math">I<sub>uv</sub></span>} value={num(Math.abs(c.iuv) < 1e-12 ? 0 : c.iuv)} testId="cut-iuv" />
+            <Readout label={<span>Polar, <span className="math">J</span></span>} value={num(c.iu + c.iv)} testId="cut-j" />
+            <Readout label={<span>Principal, <span className="math">I</span>₁ and <span className="math">I</span>₂</span>} value={`${num(c.i1)}, ${num(c.i2)}`} testId="cut-principal" />
+          </>
+        )}
+      </div>
+      <Dial name="Height" reading={`${num(z)} ${u}`} label="Height of the cutting plane" testId="cut-z" value={cut.z} min={0} max={1} step={0.005} onChange={(v) => set({ z: v })} />
+      <Dial name="Tilt" reading={degText(cut.tilt, 0)} label="Tilt of the cutting plane" testId="cut-tilt" value={cut.tilt} min={0} max={90} step={Math.min(step, 15)} onChange={(v) => set({ tilt: v })} />
+      <Dial name="Turn" reading={degText(cut.yaw, 0)} label="Turn of the cutting plane" testId="cut-yaw" value={cut.yaw} min={0} max={360} step={step} onChange={(v) => set({ yaw: v })} />
+      <p className="mt-1 text-ink-2" data-answer="" data-testid="cut-summary">
+        {!c
+          ? "Cutting…"
+          : c.loops === 0
+            ? "The plane misses the shape."
+            : `${c.loops - c.holes === 1 ? "One piece" : `${c.loops - c.holes} pieces`}${c.holes ? `, ${c.holes === 1 ? "one hole" : `${c.holes} holes`}` : ""}. Moments are about the section's centroid, along the plane's own u and v.`}
+      </p>
+    </Section>
+  );
+}
+
+/** Mass properties of a closed library shape, read once per build. */
+function ShapeProperties({ info }: { info: ShapeInfo }) {
+  const rev = useStore((s) => s.shapeRev);
+  const unit = useStore((s) => s.ui.prefs.shapeUnit);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const props = useMemo(() => getCore().massProperties(Group.Shape), [rev]);
+  const note = info.faceted
+    ? "Exact: every face is flat, so the integrals over the surface are exact."
+    : `Computed on the drawn mesh of ${props.triangles.toLocaleString("en-GB")} flat triangles, so slightly under the curved shape; the exact volume and area are in Exact measures.`;
+  return (
+    <Properties
+      props={props}
+      unit={unit}
+      note={note}
+      unitControl={
+        <div className="flex items-center gap-2 py-1">
+          <span className="w-[4.6rem] shrink-0 text-ink-2">One unit is</span>
+          <Segmented size="sm" label="One unit is" value={unit} options={LENGTH_UNITS.map((v) => ({ value: v, label: v }))} onChange={(v) => actions.setPrefs({ shapeUnit: v })} />
+        </div>
+      }
+    />
+  );
+}
+
 export function ShapesPanel() {
   const core = getCore();
   const id = useStore((s) => s.scene.shapes.id);
@@ -143,6 +221,8 @@ export function ShapesPanel() {
   const changed = Object.keys(values).length > 0;
   const frames = info?.frames.length ?? 0;
   const dims = info?.hyper?.dim ?? 4;
+  const cutting = useStore((s) => s.ui.layers.section);
+  const closed = !!info?.ok && info.solid && info.kind === "space";
 
   return (
     <>
@@ -167,6 +247,8 @@ export function ShapesPanel() {
           <kbd>L</kbd>
         </button>
       </Section>
+
+      {closed && cutting && info && <CutStudy info={info} />}
 
       {spec.params.length > 0 && (
         <Section
@@ -208,7 +290,7 @@ export function ShapesPanel() {
                   Turn in the <span className="math">{a}w</span> plane
                 </span>
               }
-              reading={`${Math.round((((turn[i] % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) * (180 / Math.PI))}°`}
+              reading={degText((((turn[i] % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) * (180 / Math.PI), 0)}
               label={`Turn in the ${a}w plane`}
               testId={`hyper-${a}w`}
               value={((turn[i] % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)}
@@ -239,6 +321,8 @@ export function ShapesPanel() {
           </div>
         )}
       </Section>
+
+      {closed && info && <ShapeProperties info={info} />}
 
       {info?.ok && info.notes.length > 0 && (
         <Section title="Notes">

@@ -27,6 +27,7 @@ uniform float uMinor;
 uniform float uMajor;
 uniform float uOpacity;
 uniform float uReveal;   // 0..1, the grid spreading out from the focus on load
+uniform float uStep;     // the snapping step, lit under a drawing tool
 varying vec2 vPlane;
 varying vec3 vWorld;
 
@@ -68,7 +69,7 @@ void main() {
 
   // Under a drawing tool the nearby lines wake up.
   float near = uCursor.w * (1.0 - smoothstep(0.0, uCursor.z, distance(vPlane, uCursor.xy)));
-  float lit = max(ink(g0) * (1.0 - f) * 0.5, ink(g1));
+  float lit = max(ink(cell(vPlane, uStep)), ink(g1) * 0.55);
   col = mix(col, uHot, near * 0.85);
   a = max(a, lit * near * 0.75);
 

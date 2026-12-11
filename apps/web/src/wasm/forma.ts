@@ -3,6 +3,7 @@
 // linear memory. A view is valid until the engine reallocates that buffer or
 // the memory grows, so take a fresh one after every engine call that writes.
 
+import type { CutProps, MassProps } from "@/lib/mass";
 import init, { Chan, Engine, Group } from "./pkg/forma_core.js";
 
 export { Chan, Group };
@@ -178,6 +179,10 @@ export interface ShapeInfo {
   hyper: { dim: number; verts: number; edges: number; tris: number } | null;
   bounds: [number, number, number, number, number, number] | null;
   counts: { triangles: number; segments: number; points: number };
+  /** Every face flat: a polyhedron or a prism, whose measures are exact. */
+  faceted?: boolean;
+  /** Corners in the ShapeCorners buffer. */
+  corners?: number;
 }
 
 export class Core {
@@ -319,6 +324,16 @@ export class Core {
   /** Build a shape into the engine's Shape and Hyper buffers. */
   shapeBuild(id: string, params: Record<string, number>): ShapeInfo {
     return JSON.parse(this.engine.shape_build(id, JSON.stringify(params)));
+  }
+
+  /** Volume, centroid and inertia per unit density, of the drawn solid or the closed library shape. */
+  massProperties(group: Group): MassProps {
+    return JSON.parse(this.engine.mass_properties(group));
+  }
+
+  /** Cut the closed library shape; fills the ShapeCut buffers. */
+  shapeSection(p: [number, number, number], n: [number, number, number]): CutProps {
+    return JSON.parse(this.engine.shape_section(p[0], p[1], p[2], n[0], n[1], n[2]));
   }
 
   historyStatus(): { can_undo: boolean; can_redo: boolean; undo_label: string | null; redo_label: string | null } {

@@ -8,11 +8,12 @@
 
 import { BackSide, BoxGeometry, BufferAttribute, BufferGeometry, DoubleSide, Group as Group3, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, ShaderMaterial, Vector3 } from "three";
 import gsap from "gsap";
-import { clamp, reducedMotion } from "@/lib/format";
+import { clamp, rad, reducedMotion } from "@/lib/format";
 import { boxVertex, bulbFragment, escapeFragment, fillFragment, fillVertex, planeVertex, pointFragment, pointVertex, sheetFragment, sheetVertex } from "@/shaders/shape";
 import { actions, type State } from "@/store/store";
 import { Chan, Group, type ShapeInfo } from "@/wasm/forma";
-import { JsRibbon, MESH, RIBBON, WasmGeometry } from "../buffers";
+import { AxesAid, BoxAid } from "../aids";
+import { FLAT, JsRibbon, MESH, RIBBON, WasmGeometry } from "../buffers";
 import { ISO, TOP } from "../rig";
 import { GroundShadow } from "../shadow";
 import { BEHIND, seenThrough, type Stage, View } from "../stage";
@@ -83,6 +84,18 @@ export class ShapesView extends View {
   private size = 1;
   private styleName = "";
   private state: State | null = null;
+  /** The cutting plane and the section it makes. */
+  private cut: WasmGeometry;
+  private cutLine: WasmGeometry;
+  private cutFill: Mesh;
+  private cutEdge: Mesh;
+  private cutPlane: Mesh;
+  private cutKey = "";
+  private cutDrag: { y: number; z: number; wpp: number } | null = null;
+  private axesAid: AxesAid;
+  private boxAid: BoxAid;
+  private corners: Points;
+  private cornerMat: ShaderMaterial;
 
   constructor(stage: Stage) {
     super(stage);
@@ -202,6 +215,39 @@ export class ShapesView extends View {
     this.hyperEdgeMesh = add(new Mesh(this.hyperEdges.geometry, stage.lineMaterial("ink", 1.7, "heat")), 5);
     this.markerMesh = add(new Mesh(this.marker.geometry, stage.lineMaterial("amber", 3.2)), 8);
 
+    // The section: a faint plane, the cut filled in amber, its outline on top of everything.
+    this.cut = new WasmGeometry(core, Group.ShapeCut, FLAT);
+    this.cutLine = new WasmGeometry(core, Group.ShapeCutLine, RIBBON);
+    const flat = (opacity: number) => {
+      const m = new ShaderMaterial({
+        vertexShader: "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: "uniform vec3 uColor; uniform float uOpacity; void main() { gl_FragColor = vec4(uColor, uOpacity); }",
+        transparent: true,
+        depthWrite: false,
+        side: DoubleSide,
+        uniforms: { uColor: { value: new Vector3() }, uOpacity: { value: opacity } },
+      });
+      stage.onTheme((t) => m.uniforms.uColor.value.set(...t.amber));
+      return m;
+    };
+    this.cutPlane = add(new Mesh(new PlaneGeometry(1, 1), flat(0.05)), 1.5);
+    this.cutFill = add(new Mesh(this.cut.geometry, flat(0.42)), 3.5);
+    this.cutEdge = add(new Mesh(this.cutLine.geometry, stage.lineMaterial("amber", 2.6)), 7.5);
+    this.cutPlane.visible = this.cutFill.visible = this.cutEdge.visible = false;
+
+    this.axesAid = new AxesAid(stage, this.body, "shapes", 6);
+    this.boxAid = new BoxAid(stage, this.body, "shapes", 6);
+    this.cornerMat = new ShaderMaterial({
+      vertexShader: pointVertex,
+      fragmentShader: pointFragment,
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uColor: { value: new Vector3() }, uHasVal: { value: 0 }, uOpacity: { value: 1 }, uSize: { value: 6 }, uRamp: rampUniform() },
+    });
+    stage.onTheme((t) => this.cornerMat.uniforms.uColor.value.set(...t.ink));
+    this.corners = add(new Points(new BufferGeometry(), this.cornerMat), 8);
+    this.corners.visible = false;
+
     stage.onTheme((t) => {
       // Two clear colours: where a one-sided surface turns over, the colour flips.
       this.sheetMat.uniforms.uTint.value.set(...mixRGB(t.glass, t.shade, t.dark ? 0.15 : 0.32));
@@ -228,6 +274,8 @@ export class ShapesView extends View {
     this.root.visible = false;
     this.shadow.mesh.visible = false;
     this.stage.refracting = false;
+    this.stage.overlay.clear("shapes:");
+    this.cutKey = "";
   }
 
   sync(s: State, prev: State | null) {
@@ -271,7 +319,10 @@ export class ShapesView extends View {
     this.accentMesh.visible = this.lines[2].count > 0;
 
     if (style !== this.styleName) this.setStyle(style, !prev);
-    const bends = solid && faces && style === "glass";
+    const cutting = solid && s.ui.layers.section;
+    // A section looks inside the solid: the glass goes thin and bends nothing.
+    const bends = solid && faces && style === "glass" && !cutting;
+    for (const m of this.glass) m.uniforms.uOpacity.value = cutting ? 0.1 : 0.22;
     this.stage.refracting = bends;
     for (const m of this.glass) {
       const u = m.uniforms;
@@ -294,7 +345,112 @@ export class ShapesView extends View {
     }
     if (kind === "hyper") this.project(s);
     if (s.ui.shapePlaying && !prev?.ui.shapePlaying && this.playT >= 1) this.playT = 0;
+    this.syncCut(s, cutting);
+    this.syncAids(s);
     this.stage.invalidate();
+  }
+
+  /** Where the cutting plane is, in the shape's own coordinates. */
+  private cutPose(s: State): { p: [number, number, number]; n: [number, number, number] } | null {
+    const b = this.info?.bounds;
+    if (!b) return null;
+    const { z, tilt, yaw } = s.ui.cut;
+    const h = b[5] - b[2];
+    // At the very bottom the plane would only graze the base: lift it a hair.
+    const at = b[2] + h * clamp(z, 1e-6, 1);
+    const t = rad(tilt);
+    const w = rad(yaw);
+    return { p: [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, at], n: [Math.sin(t) * Math.cos(w), Math.sin(t) * Math.sin(w), Math.cos(t)] };
+  }
+
+  /** Cut again only when the plane or the shape has changed. */
+  private syncCut(s: State, on: boolean) {
+    const pose = on ? this.cutPose(s) : null;
+    this.cutPlane.visible = this.cutFill.visible = this.cutEdge.visible = !!pose;
+    const overlay = this.stage.overlay;
+    if (!pose) {
+      if (this.cutKey) {
+        this.cutKey = "";
+        overlay.clear("shapes:cut");
+        if (s.ui.cutInfo) queueMicrotask(() => actions.setUI({ cutInfo: null }));
+      }
+      return;
+    }
+    const key = `${s.shapeRev}|${pose.p.join(",")}|${pose.n.join(",")}`;
+    if (key !== this.cutKey) {
+      this.cutKey = key;
+      const info = this.stage.core.shapeSection(pose.p, pose.n);
+      this.cut.sync();
+      this.cutLine.sync();
+      queueMicrotask(() => actions.setUI({ cutInfo: info }));
+      const n = new Vector3(...pose.n);
+      this.cutPlane.position.set(...pose.p);
+      this.cutPlane.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), n));
+      this.cutPlane.scale.setScalar(this.size * 1.7);
+    }
+    // The handle sits beside the shape, level with the plane's centre.
+    const b = this.info!.bounds!;
+    const el = overlay.ensure("shapes:cut", () => this.cutHandle());
+    el.setAttribute("aria-valuenow", String(Math.round(s.ui.cut.z * 100)));
+    overlay.place("shapes:cut", b[0] - this.size * 0.22, (b[1] + b[4]) / 2, pose.p[2] + this.lift);
+  }
+
+  /** A square handle that raises and lowers the cutting plane. */
+  private cutHandle(): HTMLElement {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "handle";
+    el.dataset.shape = "square";
+    el.dataset.testid = "handle-cut";
+    el.setAttribute("role", "slider");
+    el.setAttribute("aria-label", "Height of the cutting plane. Arrow keys move it.");
+    el.setAttribute("aria-valuemin", "0");
+    el.setAttribute("aria-valuemax", "100");
+    const setZ = (z: number) => {
+      const cut = this.state!.ui.cut;
+      actions.setUI({ cut: { ...cut, z: clamp(z, 0, 1) } });
+    };
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      el.dataset.hot = "true";
+      this.cutDrag = { y: e.clientY, z: this.state!.ui.cut.z, wpp: this.stage.wpp };
+    });
+    el.addEventListener("pointermove", (e) => {
+      const d = this.cutDrag;
+      const b = this.info?.bounds;
+      if (!d || !b || !el.hasPointerCapture(e.pointerId)) return;
+      setZ(d.z + ((d.y - e.clientY) * d.wpp) / Math.max(b[5] - b[2], 1e-6));
+    });
+    const end = (e: PointerEvent) => {
+      if (!el.hasPointerCapture(e.pointerId)) return;
+      el.releasePointerCapture(e.pointerId);
+      el.dataset.hot = "false";
+      this.cutDrag = null;
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("keydown", (e) => {
+      const by = e.key === "ArrowUp" || e.key === "ArrowRight" ? 1 : e.key === "ArrowDown" || e.key === "ArrowLeft" ? -1 : 0;
+      if (!by) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setZ(this.state!.ui.cut.z + by * (e.shiftKey ? 0.01 : 0.05));
+    });
+    return el;
+  }
+
+  /** Axes, bounding box and corners. */
+  private syncAids(s: State) {
+    const info = this.info;
+    const space = !!info?.ok && info.kind !== "hyper";
+    const b = info?.bounds ?? null;
+    const reach = b ? Math.max(Math.abs(b[0]), Math.abs(b[3]), Math.abs(b[1]), Math.abs(b[4]), Math.abs(b[2]), Math.abs(b[5]), this.size * 0.5) : 1;
+    this.axesAid.show(space && s.ui.layers.axes, reach * 1.25, this.lift);
+    this.boxAid.show(space && s.ui.layers.box && info?.kind === "space" ? b : null, "", this.lift);
+    this.corners.visible = space && s.ui.layers.corners && (info?.corners ?? 0) > 0;
   }
 
   /** Read a freshly built shape out of the engine. */
@@ -328,6 +484,15 @@ export class ShapesView extends View {
     const segs = info?.counts?.segments ?? 0;
     this.flatInkMat.uniforms.uWidth.value = segs > 30_000 ? 1 : segs > 8_000 ? 1.4 : 2;
     this.inkMat.uniforms.uWidth.value = segs > 30_000 ? 1 : 1.6;
+
+    const cp = core.f32(Group.ShapeCorners, Chan.Positions).slice();
+    const cg = new BufferGeometry();
+    cg.setAttribute("position", new BufferAttribute(cp, 3));
+    cg.setAttribute("aScalar", new BufferAttribute(new Float32Array(cp.length / 3), 1));
+    this.corners.geometry.dispose();
+    this.corners.geometry = cg;
+    this.cornerMat.uniforms.uSize.value = 6.5 * this.stage.renderer.getPixelRatio();
+    this.cutKey = "";
 
     this.loadHyper(info);
     this.loadShader(info);
@@ -608,6 +773,11 @@ export class ShapesView extends View {
   }
 
   dispose() {
+    this.cut.dispose();
+    this.cutLine.dispose();
+    this.axesAid.dispose();
+    this.boxAid.dispose();
+    this.corners.geometry.dispose();
     this.mesh.dispose();
     for (const l of this.lines) l.dispose();
     this.shadow.dispose();

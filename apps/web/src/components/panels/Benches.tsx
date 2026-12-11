@@ -2,7 +2,7 @@
 
 import { Pause, Play, RotateCcw, TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
-import { fixed, short } from "@/lib/format";
+import { num, short } from "@/lib/format";
 import { emit } from "@/store/bus";
 import { TRUSS_PRESETS } from "@/store/scene";
 import { actions, getCore, useStore } from "@/store/store";
@@ -79,8 +79,8 @@ export function SurfacePanel() {
             <Headline label="Ends at" value={probe.end.length === 3 ? `(${short(probe.end[0])}, ${short(probe.end[1])})` : "—"} testId="surface-end" hot />
             <div className="mt-2" />
             <Readout label="Start" value={`(${short(sc.point![0])}, ${short(sc.point![1])})`} />
-            <Readout label="Height there" value={fixed(probe.z, 3)} testId="surface-z" />
-            <Readout label={<span>Gradient {"∇"}f</span>} value={`(${fixed(probe.gx)}, ${fixed(probe.gy)})`} testId="surface-grad" />
+            <Readout label="Height there" value={num(probe.z, 3)} testId="surface-z" />
+            <Readout label={<span>Gradient {"∇"}f</span>} value={`(${num(probe.gx)}, ${num(probe.gy)})`} testId="surface-grad" />
             <Readout label="Steps taken" value={String(Math.max(0, probe.steps - 1))} />
             <Dial name={<span>Step size {"η"}</span>} reading={short(sc.rate, 3)} label="Step size" testId="surface-rate" value={Math.log10(sc.rate)} min={-2.5} max={0.6} step={0.05} onChange={(v) => set({ rate: 10 ** v }, "surface-rate")} onEnd={actions.seal} />
             <button type="button" className="btn btn-primary mt-2 w-full !min-h-[2.8em] !rounded-[12px]" data-testid="descend" onClick={() => emit("descend")}>
@@ -112,7 +112,7 @@ export function FieldPanel() {
     const flux = f.flux.kind === "sphere" ? core.engine.field_flux_sphere(c[0], c[1], c[2], f.flux.size, t) : f.flux.kind === "square" ? core.engine.field_flux_square(c[0], c[1], c[2], 0, 0, 1, f.flux.size, t) : NaN;
     return { ...at, flux };
   }, [core, f, t]);
-  const vec = (v: number[]) => `(${v.map((x) => fixed(Math.abs(x) < 5e-7 ? 0 : x)).join(", ")})`;
+  const vec = (v: number[]) => `(${v.map((x) => num(Math.abs(x) < 5e-7 ? 0 : x)).join(", ")})`;
   const comp = (name: "fx" | "fy" | "fz", label: string) => (
     <ExprField
       name={
@@ -168,15 +168,15 @@ export function FieldPanel() {
         {f.flux.kind !== "none" && probe && (
           <>
             <div className="mt-3" />
-            <Headline label={f.flux.kind === "sphere" ? "Flux out of the sphere" : "Flux up through the square"} value={fixed(Math.abs(probe.flux) < 5e-7 ? 0 : probe.flux, 3)} testId="flux" hot />
+            <Headline label={f.flux.kind === "sphere" ? "Flux out of the sphere" : "Flux up through the square"} value={num(Math.abs(probe.flux) < 5e-7 ? 0 : probe.flux, 3)} testId="flux" hot />
             <div className="mt-1.5" />
             <Dial name={f.flux.kind === "sphere" ? "Radius" : "Half width"} reading={short(f.flux.size)} label="Size of the flux surface" testId="flux-size" value={f.flux.size} min={0.25} max={f.half} step={0.05} onChange={(size) => set({ flux: { ...f.flux, size } }, "flux-size")} onEnd={actions.seal} />
             <Readout label="Field at its centre" value={vec(probe.f)} />
-            <Readout label={<span>Divergence {"∇"} {"·"} F</span>} value={fixed(Math.abs(probe.div) < 5e-7 ? 0 : probe.div, 3)} testId="div" />
+            <Readout label={<span>Divergence {"∇"} {"·"} F</span>} value={num(Math.abs(probe.div) < 5e-7 ? 0 : probe.div, 3)} testId="div" />
             <Readout label={<span>Curl {"∇"} {"×"} F</span>} value={vec(probe.curl)} testId="curl" />
             {f.flux.kind === "sphere" && (
               <p className="mt-1.5 text-ink-2">
-                Divergence theorem: with constant divergence the flux is divergence {"×"} volume = {fixed(probe.div * (4 / 3) * Math.PI * f.flux.size ** 3, 3)}.
+                Divergence theorem: with constant divergence the flux is divergence {"×"} volume = {num(probe.div * (4 / 3) * Math.PI * f.flux.size ** 3, 3)}.
               </p>
             )}
           </>
@@ -236,14 +236,14 @@ export function MatrixPanel() {
         {e && (
           <>
             <div className="mt-1.5" />
-            <Headline label="Determinant" value={fixed(e.det, 3)} testId="det" hot />
+            <Headline label="Determinant" value={num(e.det, 3)} testId="det" hot />
             <p className="mb-1.5 text-ink-2" data-answer="">
               {Math.abs(e.det) < 1e-9
                 ? "Determinant zero: space is flattened and the map cannot be undone."
-                : `Every volume is multiplied by ${fixed(Math.abs(e.det), 3)}${e.det < 0 ? ", and shapes are turned inside out" : ""}.`}
+                : `Every volume is multiplied by ${num(Math.abs(e.det), 3)}${e.det < 0 ? ", and shapes are turned inside out" : ""}.`}
             </p>
-            <Readout label="Trace" value={fixed(e.trace, 3)} />
-            <Readout label="Stretches" value={e.singular.map((v) => fixed(v)).join(", ")} />
+            <Readout label="Trace" value={num(e.trace, 3)} />
+            <Readout label="Stretches" value={e.singular.map((v) => num(v)).join(", ")} />
           </>
         )}
       </Section>
@@ -256,13 +256,13 @@ export function MatrixPanel() {
               <li key={i} className="card px-3 py-2" data-answer="">
                 <div className="flex items-baseline justify-between">
                   <span>
-                    <span className="math">{"λ"}</span> = <span className="reading text-[1.35em] text-amber-ink">{fixed(sp.value, 3)}</span>
+                    <span className="math">{"λ"}</span> = <span className="reading text-[1.35em] text-amber-ink">{num(sp.value, 3)}</span>
                   </span>
                   {sp.multiplicity > 1 && <span className="text-ink-2">repeats {sp.multiplicity} times</span>}
                 </div>
                 {sp.vectors.map((v, j) => (
                   <div key={j} className="num text-ink-2">
-                    along ({v.map((x) => fixed(x)).join(", ")})
+                    along ({v.map((x) => num(x)).join(", ")})
                   </div>
                 ))}
                 {sp.vectors.length < sp.multiplicity && <div className="text-ink-2">Fewer directions than repeats: the matrix shears.</div>}
@@ -270,7 +270,7 @@ export function MatrixPanel() {
             ))}
             {complex.map((v, i) => (
               <li key={`c${i}`} className="card px-3 py-2" data-answer="">
-                <span className="math">{"λ"}</span> = <span className="num font-medium">{fixed(v.re, 3)} {"±"} {fixed(v.im, 3)}i</span>
+                <span className="math">{"λ"}</span> = <span className="num font-medium">{num(v.re, 3)} {"±"} {num(v.im, 3)}i</span>
                 <div className="text-ink-2">A complex pair: this plane rotates, so no real direction in it is kept.</div>
               </li>
             ))}
@@ -332,7 +332,7 @@ export function TrussPanel() {
                   Greatest compression
                 </span>
               }
-              value={fixed(result.max_compression!, 1)}
+              value={num(result.max_compression!, 1)}
               unit="kN"
               testId="max-compression"
             />
@@ -343,13 +343,13 @@ export function TrussPanel() {
                   Greatest tension
                 </span>
               }
-              value={fixed(result.max_tension!, 1)}
+              value={num(result.max_tension!, 1)}
               unit="kN"
               testId="max-tension"
             />
-            <Readout label={showSag ? `Greatest movement, drawn ×${sagScale(tr, result.displacements!)}` : "Greatest movement"} value={fixed(sag * 1000, 1)} unit="mm" testId="max-sag" />
+            <Readout label={showSag ? `Greatest movement, drawn ×${sagScale(tr, result.displacements!)}` : "Greatest movement"} value={num(sag * 1000, 1)} unit="mm" testId="max-sag" />
             <p className="mt-1.5 text-ink-2">
-              Colour and thickness grow with force, up to each member{"’"}s capacity of {fixed(CAPACITY, 0)} kN (20 cm{"²"} of steel at 250 MPa).
+              Colour and thickness grow with force, up to each member{"’"}s capacity of {num(CAPACITY, 0)} kN (20 cm{"²"} of steel at 250 MPa).
             </p>
           </>
         ) : (
@@ -395,7 +395,7 @@ export function TrussPanel() {
           <>
             <Readout
               label="Axial force"
-              value={fixed(result.forces![pick.index], 1)}
+              value={num(result.forces![pick.index], 1)}
               unit={Math.abs(result.forces![pick.index]) < 5e-4 ? "kN, idle" : result.forces![pick.index] < 0 ? "kN, compression" : "kN, tension"}
               testId="member-force"
               hot
@@ -410,7 +410,7 @@ export function TrussPanel() {
       {result.ok && (
         <Section title="Reactions">
           {result.reactions!.map((r) => (
-            <Readout key={r.node} label={`Joint ${r.node + 1}`} value={`${fixed(r.force[0], 1)} across, ${fixed(r.force[2], 1)} up`} unit="kN" testId={`reaction-${r.node}`} />
+            <Readout key={r.node} label={`Joint ${r.node + 1}`} value={`${num(r.force[0], 1)} across, ${num(r.force[2], 1)} up`} unit="kN" testId={`reaction-${r.node}`} />
           ))}
         </Section>
       )}

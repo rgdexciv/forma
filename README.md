@@ -40,6 +40,8 @@ The shapes that cannot be drawn whole are still drawn exactly:
 
 Shapes in four and more dimensions turn in their own space and are projected live; colour is the hidden coordinate. The Mandelbrot and Julia sets and the Mandelbulb are computed per pixel on the GPU.
 
+**Engineering tools**: a units and precision setting in the top bar (decimal places or significant figures; fixed, scientific or engineering notation; degrees or radians) that every reading follows. A Properties section for any closed solid, on the Solid bench or from the library: pick a material (or type a density) for its mass, centroid, inertia tensor, principal moments and axes, radii of gyration and bounding box, integrated exactly over flat faces and over the drawn mesh for curved ones (the panel says which). On the Shapes bench, a section plane cuts any closed shape and gives the cut's area, perimeter, centroid and second moments of area; bounding box, axes and vertex layers. On the Solid bench, an angle tool, axes and dimension layers, and a grid and snap setting (grid step and angle step).
+
 **View**: solids are drawn as refracting glass, opaque clay or x-ray, in perspective or parallel projection. A view cube turns with the model: click a face to look from that side, drag it to orbit. `Ctrl K` opens a command list with every tool, view, export and formula.
 
 **Export**: an image (with or without background), an STL in millimetres for 3D printing, the unfolded net as an SVG at true size to print, cut and fold, or a link that opens as an independent copy.
@@ -122,7 +124,8 @@ Nothing that arrives from outside.
 
 `Ctrl+K` or `/` opens the command list. `L` opens the shape library (on the truss bench `L` is the load tool). `T` opens Teach. On a clean stage, the arrow keys and Page Up/Down step the lesson and `Esc` leaves. `Ctrl+Z` / `Ctrl+Y` undo and redo. `Esc` cancels.
 
-- Solid: `S` sketch, `R` rectangle, `C` circle, `G` polygon, `V` select, `P` pull, `M` measure, `O` orbit.
+- Solid: `S` sketch, `R` rectangle, `C` circle, `G` polygon, `V` select, `P` pull, `M` measure, `N` angle, `D` dimensions, `O` orbit.
+- Shapes: `X` section, `B` bounding box.
 - Truss: `V` select, `J` joint, `M` member, `U` support, `L` load, `E` erase, `O` orbit.
 - View: `0` 3D, `1` top, `2` front, `3` right, `4` bottom, `5` perspective or parallel, `F` frame, `\` inspector, `A` Atlas.
 

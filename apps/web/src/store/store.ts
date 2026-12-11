@@ -4,7 +4,8 @@
 
 import gsap from "gsap";
 import { create } from "zustand";
-import { reducedMotion } from "@/lib/format";
+import { DEFAULT_NUMBERS, reducedMotion, setNumberPrefs, type NumberPrefs } from "@/lib/format";
+import { LENGTH_UNITS, MATERIALS, type CutProps, type LengthUnit } from "@/lib/mass";
 import { shapeTitle, type AtlasEntry, type Core, type Metrics, type ShapeInfo, type ShapeJson } from "@/wasm/forma";
 import { detectTheorem, evalEquation, planInverse, solveInverse } from "./equations";
 import { defaultBinding, isClosedShape, isDrivable, measureValue, MEASURES, setMeasure, starterEquations, volumeEquation } from "./measures";
@@ -12,13 +13,81 @@ import { deleteWorkspace, lastWorkspaceId, listWorkspaces, loadWorkspace, saveWo
 import { DEFAULT_SHAPE, emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
 import { clearLink, decodeScene, forkScene, readLink } from "./share";
 
-export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "measure" | "orbit" | "node" | "member" | "support" | "load" | "erase";
+export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "measure" | "angle" | "orbit" | "node" | "member" | "support" | "load" | "erase";
 
 /** Tools that draw a new outline on the table. */
 export const DRAWING: ReadonlySet<Tool> = new Set<Tool>(["sketch", "rect", "circle", "ngon"]);
 
 /** Optional parts of each bench's drawing that can be shown or hidden. */
-export type Layer = "contours" | "mesh" | "floor" | "tangent" | "darts" | "flow" | "lattice" | "sphere" | "forces" | "deflection" | "faces" | "edges";
+export type Layer =
+  | "contours"
+  | "mesh"
+  | "floor"
+  | "tangent"
+  | "darts"
+  | "flow"
+  | "lattice"
+  | "sphere"
+  | "forces"
+  | "deflection"
+  | "faces"
+  | "edges"
+  /** A plane through a closed library shape. */
+  | "section"
+  /** The shape's bounding box with its three sizes. */
+  | "box"
+  /** The x, y and z axes at the origin. */
+  | "axes"
+  /** A point on every corner of a faceted shape. */
+  | "corners"
+  /** The dimension callouts on the solid. */
+  | "dims";
+
+/** Settings kept in this browser: how numbers read, the material, the grid. */
+export interface Prefs {
+  numbers: NumberPrefs;
+  material: string;
+  /** kg/m³, used when the material is Custom. */
+  density: number;
+  /** What one unit of a library shape stands for, for its mass. */
+  shapeUnit: LengthUnit;
+  /** Grid step for snapping on the Solid bench, in the model's unit. */
+  grid: number;
+  /** Angle step for turning while drawing, degrees; 0 is off. */
+  angleSnap: number;
+}
+
+export const GRID_STEPS = [0.1, 0.5, 1, 5, 10];
+export const ANGLE_STEPS = [5, 15, 45, 0];
+const PREFS_KEY = "forma-prefs";
+
+export const DEFAULT_PREFS: Prefs = { numbers: DEFAULT_NUMBERS, material: "steel", density: 1000, shapeUnit: "m", grid: 1, angleSnap: 15 };
+
+/** Read the stored settings, trusting nothing in them. */
+function readPrefs(): Prefs {
+  let raw: Record<string, unknown> = {};
+  try {
+    const text = localStorage.getItem(PREFS_KEY);
+    const v = text ? JSON.parse(text) : null;
+    if (v && typeof v === "object" && !Array.isArray(v)) raw = v as Record<string, unknown>;
+  } catch {}
+  const n = (raw.numbers && typeof raw.numbers === "object" ? raw.numbers : {}) as Record<string, unknown>;
+  const places = typeof n.places === "number" && Number.isInteger(n.places) && n.places >= 0 && n.places <= 10 ? n.places : null;
+  const d = DEFAULT_PREFS;
+  return {
+    numbers: {
+      places,
+      count: n.count === "sf" ? "sf" : "dp",
+      notation: n.notation === "sci" || n.notation === "eng" ? n.notation : "fixed",
+      angle: n.angle === "rad" ? "rad" : "deg",
+    },
+    material: MATERIALS.some((m) => m.id === raw.material) ? (raw.material as string) : d.material,
+    density: typeof raw.density === "number" && raw.density > 0 && raw.density < 1e6 ? raw.density : d.density,
+    shapeUnit: LENGTH_UNITS.includes(raw.shapeUnit as LengthUnit) ? (raw.shapeUnit as LengthUnit) : d.shapeUnit,
+    grid: GRID_STEPS.includes(raw.grid as number) ? (raw.grid as number) : d.grid,
+    angleSnap: ANGLE_STEPS.includes(raw.angleSnap as number) ? (raw.angleSnap as number) : d.angleSnap,
+  };
+}
 
 /** The phone remote, as the stage sees it. */
 export interface RemoteStatus {
@@ -81,6 +150,13 @@ export interface UI {
   /** Clean stage: only the model and its caption, for the big screen. */
   stage: boolean;
   remote: RemoteStatus;
+  prefs: Prefs;
+  /** The cutting plane on the Shapes bench: height as a fraction of the shape, tilt and turn in degrees. */
+  cut: { z: number; tilt: number; yaw: number };
+  /** The grid and snap settings are open beside the dock. */
+  gridMenu: boolean;
+  /** The section the cutting plane makes, as the Shapes bench last drew it. */
+  cutInfo: CutProps | null;
 }
 
 export interface State {
@@ -119,7 +195,7 @@ const initialUI: UI = {
   style: "glass",
   parallel: false,
   sides: 6,
-  layers: { contours: true, mesh: true, floor: true, tangent: false, darts: true, flow: true, lattice: true, sphere: false, forces: true, deflection: false, faces: true, edges: true },
+  layers: { contours: true, mesh: true, floor: true, tangent: false, darts: true, flow: true, lattice: true, sphere: false, forces: true, deflection: false, faces: true, edges: true, section: false, box: false, axes: false, corners: false, dims: true },
   inspector: true,
   palette: false,
   rate: 1,
@@ -145,6 +221,10 @@ const initialUI: UI = {
   shapePlaying: false,
   stage: false,
   remote: { status: "off", link: null, devices: 0, error: null },
+  prefs: DEFAULT_PREFS,
+  cut: { z: 0.5, tilt: 0, yaw: 0 },
+  gridMenu: false,
+  cutInfo: null,
 };
 
 export const useStore = create<State>(() => ({
@@ -326,7 +406,9 @@ export const actions = {
     try {
       theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     } catch {}
-    ui({ theme });
+    const prefs = readPrefs();
+    setNumberPrefs(prefs.numbers);
+    ui({ theme, prefs });
 
     // A shared link carries a whole scene; opening it makes an independent copy.
     const link = readLink();
@@ -420,6 +502,16 @@ export const actions = {
     void root.offsetHeight;
     requestAnimationFrame(() => root.classList.remove("theme-switching"));
     ui({ theme });
+  },
+
+  /** Change a setting kept in this browser. */
+  setPrefs(patch: Partial<Prefs>) {
+    const prefs = { ...get().ui.prefs, ...patch };
+    setNumberPrefs(prefs.numbers);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {}
+    ui({ prefs });
   },
 
   setPresent(on: boolean) {

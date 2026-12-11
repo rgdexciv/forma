@@ -3,7 +3,7 @@
 import { BookOpen, Box, ChevronDown, Shapes as ShapesIcon, Download, Image as ImageIcon, Link2, Minus, Moon, PanelRight, Pause, Play, Plus, Presentation, Redo2, Scissors, Search, Sun, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { copyLink, exportImage, exportNet, exportStl } from "@/lib/export";
-import { fixed, short } from "@/lib/format";
+import { fixed, num, short } from "@/lib/format";
 import { canvas, emit, type Viewpoint } from "@/store/bus";
 import { onHud } from "@/store/hud";
 import type { Mode } from "@/store/scene";
@@ -12,7 +12,8 @@ import * as I from "./icons";
 import { FieldPanel, MatrixPanel, SurfacePanel, TrussPanel } from "./panels/Benches";
 import { ShapesPanel } from "./panels/ShapesPanel";
 import { SolidPanel } from "./panels/SolidPanel";
-import { BENCHES, hintFor, TOOLSET, type Item } from "./toolset";
+import { GridMenu, NumbersMenu } from "./Settings";
+import { BENCHES, hintFor, layerBlocked, TOOLSET, type Item } from "./toolset";
 import { IconButton, Segmented, Slider, TextField, useDismiss } from "./ui";
 
 const stagger = (i: number, fx = "0px", fy = "-14px") => ({ "--i": i, "--fx": fx, "--fy": fy }) as React.CSSProperties;
@@ -187,6 +188,7 @@ export function TopBar() {
         </IconButton>
         <ExportMenu />
         <Divider className="max-md:hidden" />
+        <NumbersMenu />
         <IconButton tip="below end" label={theme === "dark" ? "Light canvas" : "Dark canvas"} data-testid="theme" onClick={() => actions.setTheme(theme === "dark" ? "light" : "dark")}>
           {theme === "dark" ? <Sun size={18} strokeWidth={1.75} /> : <Moon size={18} strokeWidth={1.75} />}
         </IconButton>
@@ -206,6 +208,7 @@ function DockItem({ item }: { item: Item }) {
   const solid = useStore((s) => s.metrics.solid);
   const layers = useStore((s) => s.ui.layers);
   const eigen = useStore((s) => s.scene.matrix.eigen);
+  const blocked = useStore((s) => ("layer" in item ? layerBlocked(item.layer, s) : null));
   if ("tool" in item)
     return (
       <IconButton className="tool" label={item.name} hint={item.about} shortcut={item.key} pressed={tool === item.tool} data-testid={`tool-${item.tool}`} onClick={() => actions.setTool(item.tool)}>
@@ -223,8 +226,10 @@ function DockItem({ item }: { item: Item }) {
     <IconButton
       className="layer"
       label={item.name}
-      hint={item.about}
-      pressed={id === "eigen" ? eigen : layers[id]}
+      hint={blocked ?? item.about}
+      shortcut={item.key}
+      disabled={!!blocked}
+      pressed={id === "eigen" ? eigen : layers[id] && !blocked}
       data-testid={`layer-${id}`}
       onClick={() => (id === "eigen" ? actions.mutate((s) => ({ ...s, matrix: { ...s.matrix, eigen: !s.matrix.eigen } }), { label: "Toggle eigenvectors" }) : actions.toggleLayer(id))}
     >
@@ -239,6 +244,8 @@ export function ToolDock() {
   const snap = useStore((s) => s.ui.snap);
   const tool = useStore((s) => s.ui.tool);
   const sides = useStore((s) => s.ui.sides);
+  const gridMenu = useStore((s) => s.ui.gridMenu && s.scene.mode === "solid");
+  const step = useStore((s) => s.ui.prefs.grid);
   const grids = mode === "solid" || mode === "truss";
   return (
     <div className="pointer-events-none absolute left-3 top-1/2 z-20 flex -translate-y-1/2 items-start gap-2 max-md:right-3 max-md:top-[8.4rem] max-md:translate-y-0 max-md:flex-col" data-tips>
@@ -265,6 +272,11 @@ export function ToolDock() {
               <I.Snap />
             </IconButton>
             {mode === "solid" && (
+              <IconButton label="Grid and snap" hint={`Grid step ${step}, and the angle step for turning.`} pressed={gridMenu} aria-expanded={gridMenu} data-testid="grid-open" onClick={() => actions.setUI({ gridMenu: !gridMenu })}>
+                <I.GridStep />
+              </IconButton>
+            )}
+            {mode === "solid" && (
               <IconButton label="Clear the drawing" hint="You can undo this." disabled={!hasShape} data-testid="clear" onClick={() => actions.clearSolid()}>
                 <Trash2 size={19} strokeWidth={1.5} />
               </IconButton>
@@ -272,7 +284,8 @@ export function ToolDock() {
           </div>
         )}
       </aside>
-      {mode === "solid" && tool === "ngon" && (
+      {gridMenu && <GridMenu />}
+      {mode === "solid" && tool === "ngon" && !gridMenu && (
         <div className="panel enter pointer-events-auto flex origin-left items-center gap-1 p-1.5 pl-3.5" role="group" aria-label="Polygon sides">
           <span className="text-ink-2">Sides</span>
           <IconButton small tip="below" label="Fewer sides" disabled={sides <= 3} onClick={() => actions.setUI({ sides: Math.max(3, sides - 1) })}>
@@ -298,6 +311,8 @@ export function Inspector() {
   const open = useStore((s) => s.ui.inspector);
   // On a clean stage the inspector hides but stays mounted, so the canvas still learns that the whole width is free.
   const stage = useStore((s) => s.ui.stage);
+  // Every reading in the panels follows the number style: a change redraws them.
+  useStore((s) => s.ui.prefs.numbers);
   const bench = BENCHES.find((b) => b.value === mode)!;
   return (
     <aside
@@ -522,8 +537,8 @@ function Gauge() {
         if (a && b && x && y) {
           a.textContent = h.axes[0];
           b.textContent = h.axes[1];
-          x.textContent = h.cursor ? h.cursor[0].toFixed(2) : "–";
-          y.textContent = h.cursor ? h.cursor[1].toFixed(2) : "–";
+          x.textContent = h.cursor ? num(h.cursor[0]) : "–";
+          y.textContent = h.cursor ? num(h.cursor[1]) : "–";
         }
         // The longest round length that fits in 110 pixels.
         const raw = 110 * h.wpp;

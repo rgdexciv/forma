@@ -87,6 +87,11 @@ export class Engine {
      */
     len(group: Group, chan: Chan): number;
     /**
+     * Mass properties per unit density of the solid (`Group::Solid`) or the
+     * closed library shape (`Group::Shape`), by the divergence theorem.
+     */
+    mass_properties(group: Group): string;
+    /**
      * Exact measures of the outline and the solid.
      */
     metrics(): string;
@@ -137,6 +142,11 @@ export class Engine {
      * framing as JSON.
      */
     shape_build(id: string, params: string): string;
+    /**
+     * Cut the closed library shape with a plane. Fills the ShapeCut and
+     * ShapeCutLine buffers and returns the section's properties.
+     */
+    shape_section(px: number, py: number, pz: number, nx: number, ny: number, nz: number): string;
     /**
      * The shape library: families and every shape with its parameters.
      */
@@ -233,6 +243,18 @@ export enum Group {
      * Edges of the same shape, as index pairs in `Indices`.
      */
     HyperEdges = 24,
+    /**
+     * A plane's cut through a closed library shape: the filled section.
+     */
+    ShapeCut = 25,
+    /**
+     * The same cut's outline.
+     */
+    ShapeCutLine = 26,
+    /**
+     * Corners of a faceted library shape, one point each.
+     */
+    ShapeCorners = 27,
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -264,6 +286,7 @@ export interface InitOutput {
     readonly engine_history_undo: (a: number, b: number) => void;
     readonly engine_lattice_build: (a: number, b: number) => void;
     readonly engine_len: (a: number, b: number, c: number) => number;
+    readonly engine_mass_properties: (a: number, b: number, c: number) => void;
     readonly engine_metrics: (a: number, b: number) => void;
     readonly engine_minimize: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => void;
     readonly engine_new: () => number;
@@ -276,6 +299,7 @@ export interface InitOutput {
     readonly engine_set_profile: (a: number, b: number, c: number) => number;
     readonly engine_set_shape: (a: number, b: number, c: number) => number;
     readonly engine_shape_build: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly engine_shape_section: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly engine_shapes_catalog: (a: number) => void;
     readonly engine_shapes_search: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_slice: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;

@@ -18,12 +18,13 @@ import {
   ShaderMaterial,
   Vector3,
 } from "three";
-import { deg, fixed, rad, reducedMotion, short } from "@/lib/format";
+import { angleText, deg, num, numberPrefs, rad, reducedMotion, short } from "@/lib/format";
 import { cubeFragment, cubeVertex } from "@/shaders/cubes";
 import { isClosedShape, isDrivable, measureUnit, measureValue, MEASURES, shapeCentre, shapeExtent, measureAnchor } from "@/store/measures";
 import type { MeasureId, SolidScene } from "@/store/scene";
 import { actions, DRAWING, type State } from "@/store/store";
 import { Chan, Group, type ShapeJson } from "@/wasm/forma";
+import { AxesAid } from "../aids";
 import { FLAT, JsRibbon, MESH, RIBBON, WasmGeometry } from "../buffers";
 import { ISO, TOP } from "../rig";
 import { GroundShadow } from "../shadow";
@@ -189,6 +190,11 @@ export class SolidView extends View {
   private ruleMesh: Mesh;
   private ruleStepMesh: Mesh;
   private held: { a: Vector3; b: Vector3 | null; done: boolean } | null = null;
+  /** The angle tool: an arm, the corner, the other arm. */
+  private protractor = new JsRibbon();
+  private protractorMesh: Mesh;
+  private turn: { pts: Vector3[]; hover: Vector3 | null } | null = null;
+  private axesAid: AxesAid;
   private draftFrom: P2 = [0, 0];
   private draft: ShapeJson | null = null;
 
@@ -288,6 +294,9 @@ export class SolidView extends View {
     this.ruleStepMesh = add(new Mesh(this.ruleSteps.geometry, stage.lineMaterial("amber", 1.2, "plain", { dash: 6, opacity: 0.85 })), 11);
     this.ruleMesh = add(new Mesh(this.rule.geometry, stage.lineMaterial("amber", 2.4)), 12);
     this.ruleMesh.visible = this.ruleStepMesh.visible = false;
+    this.protractorMesh = add(new Mesh(this.protractor.geometry, stage.lineMaterial("amber", 2.2)), 12);
+    this.protractorMesh.visible = false;
+    this.axesAid = new AxesAid(stage, this.root, "solid", 7);
 
     this.cubeMat = new ShaderMaterial({
       vertexShader: cubeVertex,
@@ -409,7 +418,10 @@ export class SolidView extends View {
     this.syncTether(s);
     this.layoutDims(true);
     if (!s.ui.armed) this.stage.overlay.clear("solid:pick");
-    this.stage.renderer.domElement.style.cursor = DRAWING.has(s.ui.tool) || s.ui.tool === "measure" ? "crosshair" : s.ui.armed ? "copy" : "";
+    this.stage.renderer.domElement.style.cursor = DRAWING.has(s.ui.tool) || s.ui.tool === "measure" || s.ui.tool === "angle" ? "crosshair" : s.ui.armed ? "copy" : "";
+    const reach = Math.max(solid.shape ? shapeExtent(solid.shape) + Math.hypot(...shapeCentre(solid.shape)) : 3, solid.height, 3);
+    this.axesAid.show(s.ui.layers.axes, reach * 1.15);
+    if (this.turn) this.layoutProtractor();
   }
 
   prepare() {
@@ -542,7 +554,7 @@ export class SolidView extends View {
     const sh = solid.shape;
     const specs: DimSpec[] = [];
     this.dimSpecs = specs;
-    if (!sh || !isClosedShape(sh) || DRAWING.has(s.ui.tool)) return;
+    if (!sh || !isClosedShape(sh) || DRAWING.has(s.ui.tool) || !s.ui.layers.dims) return;
     const h = solid.height;
     const c = shapeCentre(sh);
     const away = (p: P2, q: P2): P3 => {
@@ -672,7 +684,7 @@ export class SolidView extends View {
       return actions.mutateSolid((x) => ({ ...x }));
     }
     if (solid.drivers[id]) actions.setDriver(id, null);
-    actions.setMeasure(id, angle ? rad(value) : value, { label: `Set ${MEASURES[id].name}` });
+    actions.setMeasure(id, angle && numberPrefs().angle !== "rad" ? rad(value) : value, { label: `Set ${MEASURES[id].name}` });
   }
 
   private syncLabels(s: State) {
@@ -680,14 +692,16 @@ export class SolidView extends View {
     const overlay = this.stage.overlay;
     const keep = new Set<string>();
     const ids = new Set(this.dimSpecs.map((d) => d.id));
-    if (solid.shape?.kind === "triangle" && !DRAWING.has(s.ui.tool)) ids.add("angleC");
+    if (solid.shape?.kind === "triangle" && !DRAWING.has(s.ui.tool) && s.ui.layers.dims) ids.add("angleC");
     for (const id of ids) {
       const key = `solid:dim:${id}`;
       keep.add(key);
       const el = this.dimLabel(id);
       const input = el.querySelector("input")!;
       const value = measureValue(solid, s.metrics, id, s.scene.t);
-      const shown = short(MEASURES[id].kind === "angle" ? deg(value) : value, MEASURES[id].kind === "angle" ? 1 : 2);
+      const isAngle = MEASURES[id].kind === "angle";
+      const radians = isAngle && numberPrefs().angle === "rad";
+      const shown = isAngle ? (radians ? short(value, 3) : short(deg(value), 1)) : short(value, 2);
       if (document.activeElement !== input) {
         input.value = shown;
         input.size = Math.max(1, shown.length);
@@ -695,7 +709,7 @@ export class SolidView extends View {
       input.dataset.shown = shown;
       input.readOnly = !isDrivable(solid.shape, id);
       (el.children[0] as HTMLElement).textContent = this.symbolFor(s, id);
-      (el.children[2] as HTMLElement).textContent = measureUnit(id, solid.unit);
+      (el.children[2] as HTMLElement).textContent = radians ? "rad" : measureUnit(id, solid.unit);
       el.dataset.hot = String(s.ui.hot === id);
       el.dataset.driven = String(!!solid.drivers[id]);
       el.title = solid.drivers[id] ? `Driven by ${solid.drivers[id]}` : "";
@@ -739,7 +753,7 @@ export class SolidView extends View {
 
     // Angle C: an arc at the first corner, or the square mark of a right angle.
     const sh = s.scene.solid.shape;
-    if (sh?.kind === "triangle" && !DRAWING.has(s.ui.tool)) {
+    if (sh?.kind === "triangle" && !DRAWING.has(s.ui.tool) && s.ui.layers.dims) {
       const [p0, p1, p2] = sh.points as P2[];
       const a0 = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
       let a1 = Math.atan2(p2[1] - p0[1], p2[0] - p0[0]);
@@ -796,6 +810,8 @@ export class SolidView extends View {
     this.layoutLimb(s);
     this.buildDimSpecs(s);
     this.layoutDims(true);
+    // The arc keeps its size on screen as the view zooms.
+    if (this.turn && Math.abs(this.stage.wpp - this.lastWpp) > 1e-12) this.layoutProtractor();
   }
 
   // ------------------------------------------------------------- handles --
@@ -905,6 +921,11 @@ export class SolidView extends View {
     return { kind, index, y0: e.clientY, v0, wpp: this.stage.wpp };
   }
 
+  /** The snapping step, in the model's unit. */
+  private grid() {
+    return this.state?.ui.prefs.grid ?? 1;
+  }
+
   private snap(v: number, step: number, free: boolean) {
     // Adding zero turns a negative zero into a plain one.
     return this.state!.ui.snap && !free ? Math.round(v / step) * step + 0 : v;
@@ -922,7 +943,7 @@ export class SolidView extends View {
     const ground = () => this.stage.ray(local.x, local.y).intersectPlane(this.groundPlane, new Vector3());
     switch (d.kind) {
       case "height": {
-        const h = Math.max(0, this.snap(d.v0 + (d.y0 - clientY) * d.wpp, 1, free));
+        const h = Math.max(0, this.snap(d.v0 + (d.y0 - clientY) * d.wpp, this.grid(), free));
         if (h !== solid.height) actions.setMeasure("height", h, { label: "Pull height", key: "drag:height" });
         break;
       }
@@ -940,20 +961,20 @@ export class SolidView extends View {
         const ry = g.y - sh.cy;
         // Distance from the fixed far edge along the shape's own axis.
         const v = d.kind === "width" ? rx * c + ry * sn + sh.w / 2 : -rx * sn + ry * c + sh.d / 2;
-        const next = Math.max(this.state!.ui.snap ? 1 : 0.1, this.snap(v, 1, free));
+        const next = Math.max(this.state!.ui.snap ? this.grid() : this.grid() / 10, this.snap(v, this.grid(), free));
         if (next !== (d.kind === "width" ? sh.w : sh.d)) actions.setMeasure(d.kind, next, { label: `Drag ${d.kind}`, key: `drag:${d.kind}` });
         break;
       }
       case "radius": {
         const g = ground();
         if (!g || (sh.kind !== "circle" && sh.kind !== "regular")) break;
-        const r = Math.max(0.5, this.snap(Math.hypot(g.x - sh.cx, g.y - sh.cy), 0.5, free));
+        const r = Math.max(this.grid() / 2, this.snap(Math.hypot(g.x - sh.cx, g.y - sh.cy), this.grid() / 2, free));
         if (r !== sh.r) actions.setMeasure("radius", r, { label: "Drag radius", key: "drag:radius" });
         break;
       }
       case "vertex": {
         const g = ground();
-        if (g) this.moveVertex(d.index!, [this.snap(g.x, 1, free), this.snap(g.y, 1, free)], `drag:v${d.index}`);
+        if (g) this.moveVertex(d.index!, [this.snap(g.x, this.grid(), free), this.snap(g.y, this.grid(), free)], `drag:v${d.index}`);
         break;
       }
     }
@@ -1042,6 +1063,16 @@ export class SolidView extends View {
       this.pickAt(p, s);
       return true;
     }
+    if (s.ui.tool === "angle") {
+      const grip = this.grip(p, s);
+      if (!grip) return false;
+      if (!this.turn || this.turn.pts.length >= 3) this.turn = { pts: [], hover: null };
+      const last = this.turn.pts[this.turn.pts.length - 1];
+      if (!last || last.distanceTo(grip.at) > 1e-9) this.turn.pts.push(grip.at.clone());
+      this.turn.hover = null;
+      this.layoutProtractor();
+      return true;
+    }
     if (s.ui.tool === "measure") {
       const grip = this.grip(p, s);
       if (!grip) return false;
@@ -1090,6 +1121,13 @@ export class SolidView extends View {
         this.held.b = grip.at;
         this.layoutRule();
       }
+    } else if (tool === "angle") {
+      const grip = this.grip(p, s);
+      this.mark(grip);
+      if (this.turn && this.turn.pts.length > 0 && this.turn.pts.length < 3) {
+        this.turn.hover = grip?.at ?? null;
+        this.layoutProtractor();
+      }
     } else if (DRAWING.has(tool) && tool !== "sketch" && p.ground) {
       const [x, y] = this.onGrid(p.ground, p.event.altKey);
       this.mark({ at: new Vector3(x, y, 0), kind: "grid" });
@@ -1099,7 +1137,7 @@ export class SolidView extends View {
   // ------------------------------------------------- drafting and measuring --
 
   private onGrid(g: Vector3, free: boolean): P2 {
-    return [this.snap(g.x, 1, free), this.snap(g.y, 1, free)];
+    return [this.snap(g.x, this.grid(), free), this.snap(g.y, this.grid(), free)];
   }
 
   /** A ring on the point the next click will take. */
@@ -1141,13 +1179,14 @@ export class SolidView extends View {
       if (w > 1e-6 && d > 1e-6) this.draft = shape;
       label = `${short(w)} × ${short(d)} ${unit}`;
     } else {
-      const r = this.snap(Math.hypot(p.ground.x - ax, p.ground.y - ay), 0.5, free);
+      const r = this.snap(Math.hypot(p.ground.x - ax, p.ground.y - ay), this.grid() / 2, free);
       if (s.ui.tool === "circle") {
         pts = Array.from({ length: 72 }, (_, i) => [ax + r * Math.cos((i * Math.PI) / 36), ay + r * Math.sin((i * Math.PI) / 36)] as P2);
         if (r > 1e-6) this.draft = { kind: "circle", cx: ax, cy: ay, r };
       } else {
         const turn = Math.atan2(p.ground.y - ay, p.ground.x - ax);
-        const rotation = s.ui.snap && !free ? (Math.round(turn / (Math.PI / 12)) * Math.PI) / 12 : turn;
+        const step = rad(s.ui.prefs.angleSnap);
+        const rotation = s.ui.snap && !free && step > 0 ? Math.round(turn / step) * step : turn;
         const shape = { kind: "regular" as const, cx: ax, cy: ay, r, sides: s.ui.sides, rotation };
         pts = regularCorners(shape);
         if (r > 1e-6) this.draft = shape;
@@ -1260,17 +1299,72 @@ export class SolidView extends View {
       return div;
     });
     const unit = this.state!.scene.solid.unit;
-    (el.children[0] as HTMLElement).textContent = `${fixed(d.length())} ${unit}`;
+    (el.children[0] as HTMLElement).textContent = `${num(d.length())} ${unit}`;
     (el.children[1] as HTMLElement).textContent = steps.length ? `Δx ${short(d.x)}  Δy ${short(d.y)}  Δz ${short(d.z)}` : "";
     const mid = a.clone().lerp(b, 0.5);
     overlay.place("solid:rule", mid.x, mid.y, mid.z, 0, -28);
   }
 
-  /** Put away the marker and the measuring line. */
+  /** The two arms and the arc between them, with the angle written at the arc. */
+  private layoutProtractor() {
+    const overlay = this.stage.overlay;
+    const t = this.turn;
+    const pts = t ? [...t.pts, ...(t.hover && t.pts.length < 3 ? [t.hover] : [])] : [];
+    this.protractorMesh.visible = pts.length >= 2;
+    this.stage.invalidate();
+    if (pts.length < 2) {
+      this.protractor.set([]);
+      return overlay.clear("solid:angle");
+    }
+    const segs: number[] = [...pts[0].toArray(), ...pts[1].toArray()];
+    if (pts.length < 3) {
+      this.protractor.set(segs);
+      return overlay.clear("solid:angle");
+    }
+    const [a, v, b] = pts;
+    segs.push(...v.toArray(), ...b.toArray());
+    const da = a.clone().sub(v);
+    const db = b.clone().sub(v);
+    const la = da.length();
+    const lb = db.length();
+    if (la < 1e-9 || lb < 1e-9) {
+      this.protractor.set(segs);
+      return overlay.clear("solid:angle");
+    }
+    const ua = da.clone().divideScalar(la);
+    const ub = db.clone().divideScalar(lb);
+    const theta = Math.acos(Math.max(-1, Math.min(1, ua.dot(ub))));
+    // The arc turns from one arm to the other in the plane they span.
+    const r = Math.min(Math.min(la, lb) * 0.4, 46 * this.stage.wpp);
+    const across = ub.clone().sub(ua.clone().multiplyScalar(ua.dot(ub)));
+    const w = across.length() > 1e-9 ? across.normalize() : new Vector3(0, 0, 1).cross(ua).normalize();
+    const at = (k: number) => v.clone().addScaledVector(ua, Math.cos(k * theta) * r).addScaledVector(w, Math.sin(k * theta) * r);
+    const n = Math.max(6, Math.ceil(theta / 0.1));
+    for (let i = 0; i < n; i++) segs.push(...at(i / n).toArray(), ...at((i + 1) / n).toArray());
+    this.protractor.set(segs);
+    const el = overlay.ensure("solid:angle", () => {
+      const div = document.createElement("div");
+      div.className = "dim rule";
+      div.dataset.hot = "true";
+      div.dataset.testid = "protractor";
+      div.append(document.createElement("b"), document.createElement("span"));
+      return div;
+    });
+    const unit = this.state!.scene.solid.unit;
+    (el.children[0] as HTMLElement).textContent = angleText(theta);
+    (el.children[1] as HTMLElement).textContent = `arms ${num(la)} and ${num(lb)} ${unit}`;
+    el.dataset.value = String(deg(theta));
+    const mid = v.clone().addScaledVector(ua, Math.cos(theta / 2) * r * 2.2).addScaledVector(w, Math.sin(theta / 2) * r * 2.2);
+    overlay.place("solid:angle", mid.x, mid.y, mid.z);
+  }
+
+  /** Put away the marker, the measuring line and the protractor. */
   private dropAids() {
     this.held = null;
+    this.turn = null;
     this.stage.overlay.clear("solid:mark");
     this.layoutRule();
+    this.layoutProtractor();
   }
 
   pointerUp(_p: StagePointer, s: State) {
@@ -1302,7 +1396,7 @@ export class SolidView extends View {
         xy[k++] = pts[i];
         xy[k++] = pts[i + 1];
       }
-      const result = this.stage.core.rationalize(xy, s.ui.snap ? 1 : 0);
+      const result = this.stage.core.rationalize(xy, s.ui.snap ? this.grid() : 0);
       if (result) actions.drawShape(result.shape);
       return;
     }
@@ -1379,6 +1473,8 @@ export class SolidView extends View {
     this.limb.dispose();
     this.rule.dispose();
     this.ruleSteps.dispose();
+    this.protractor.dispose();
+    this.axesAid.dispose();
     this.shadow.dispose();
     this.cubes?.dispose();
     this.stage.scene.remove(this.root);

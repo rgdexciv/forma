@@ -483,6 +483,28 @@ export class Engine {
         return ret >>> 0;
     }
     /**
+     * Mass properties per unit density of the solid (`Group::Solid`) or the
+     * closed library shape (`Group::Shape`), by the divergence theorem.
+     * @param {Group} group
+     * @returns {string}
+     */
+    mass_properties(group) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_mass_properties(retptr, this.__wbg_ptr, group);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Exact measures of the outline and the solid.
      * @returns {string}
      */
@@ -747,6 +769,33 @@ export class Engine {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
             wasm.__wbindgen_export(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * Cut the closed library shape with a plane. Fills the ShapeCut and
+     * ShapeCutLine buffers and returns the section's properties.
+     * @param {number} px
+     * @param {number} py
+     * @param {number} pz
+     * @param {number} nx
+     * @param {number} ny
+     * @param {number} nz
+     * @returns {string}
+     */
+    shape_section(px, py, pz, nx, ny, nz) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_shape_section(retptr, this.__wbg_ptr, px, py, pz, nx, ny, nz);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export(deferred1_0, deferred1_1, 1);
         }
     }
     /**
@@ -1047,7 +1096,7 @@ if (Symbol.dispose) Engine.prototype[Symbol.dispose] = Engine.prototype.free;
 
 /**
  * Which buffer set to read.
- * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24}
+ * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27}
  */
 export const Group = Object.freeze({
     Solid: 0, "0": "Solid",
@@ -1091,6 +1140,18 @@ export const Group = Object.freeze({
      * Edges of the same shape, as index pairs in `Indices`.
      */
     HyperEdges: 24, "24": "HyperEdges",
+    /**
+     * A plane's cut through a closed library shape: the filled section.
+     */
+    ShapeCut: 25, "25": "ShapeCut",
+    /**
+     * The same cut's outline.
+     */
+    ShapeCutLine: 26, "26": "ShapeCutLine",
+    /**
+     * Corners of a faceted library shape, one point each.
+     */
+    ShapeCorners: 27, "27": "ShapeCorners",
 });
 function __wbg_get_imports() {
     const import0 = {

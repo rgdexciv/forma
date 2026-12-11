@@ -215,7 +215,9 @@ export class Rig {
       this.target.set(from.x, from.y, from.z);
       this.apply();
     };
-    if (reducedMotion() || duration <= 0) {
+    // Already there: a glide to nowhere would only keep the frame loop awake.
+    const still = (Object.keys(end) as (keyof typeof end)[]).every((k) => Math.abs(end[k] - from[k]) < 1e-9);
+    if (reducedMotion() || duration <= 0 || still) {
       Object.assign(from, end);
       write();
       return;
