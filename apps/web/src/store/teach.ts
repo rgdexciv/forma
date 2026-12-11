@@ -231,13 +231,18 @@ function obey(c: Command) {
     case "dim": {
       const id = c.id as MeasureId;
       if (scene.mode !== "solid" || !DIMS.includes(id) || !isDrivable(scene.solid.shape, id)) return;
-      const v = MEASURES[id].kind === "angle" ? (c.v * Math.PI) / 180 : c.v;
-      actions.setMeasure(id, v, { label: `Set ${MEASURES[id].name}`, key: `remote:${id}` });
+      // The same bounds a scene from a link is held to.
+      const [lo, hi] = id === "sides" ? [3, 24] : MEASURES[id].kind === "angle" ? [5, 175] : [id === "height" ? 0 : 1e-3, 1e4];
+      const deg = Math.min(hi, Math.max(lo, c.v));
+      actions.setMeasure(id, MEASURES[id].kind === "angle" ? (deg * Math.PI) / 180 : deg, { label: `Set ${MEASURES[id].name}`, key: `remote:${id}` });
       return;
     }
     case "param": {
       const spec = scene.mode === "shapes" ? getCore().shape(scene.shapes.id) : undefined;
-      if (spec?.params.some((p) => p.key === c.key)) actions.setShapeParam(c.key, c.v, true);
+      const p = spec?.params.find((q) => q.key === c.key);
+      if (!p) return;
+      const v = Math.min(p.max, Math.max(p.min, c.v));
+      actions.setShapeParam(c.key, p.step >= 1 ? Math.round(v) : v, true);
       return;
     }
     case "seal":
@@ -256,6 +261,8 @@ function obey(c: Command) {
 interface Session {
   stop: () => void;
   unsubscribe: () => void;
+  /** Set when the remote was stopped while it was still starting. */
+  cancelled: boolean;
 }
 
 let session: Session | null = null;
@@ -266,6 +273,9 @@ export const remote = {
   /** Start listening for a phone. Returns when the QR code can be shown. */
   async start(via: Via = "peer") {
     if (session) return;
+    // Claimed before the first await, so a stop that comes while starting is not lost.
+    const mine: Session = { stop: () => {}, unsubscribe: () => {}, cancelled: false };
+    session = mine;
     const pairing = newPairing(via);
     status({ status: "starting", link: pairingLink(pairing), devices: 0, error: null });
     const trusted = new Set<Channel>();
@@ -289,7 +299,7 @@ export const remote = {
     const count = () => status({ devices: trusted.size, status: trusted.size ? "connected" : "waiting" });
     try {
       const stop = await listen(pairing, {
-        onReady: () => get().ui.remote.status === "starting" && status({ status: "waiting" }),
+        onReady: () => !mine.cancelled && get().ui.remote.status === "starting" && status({ status: "waiting" }),
         onOpen: () => {},
         onMessage: (ch, raw) => {
           const c = readCommand(raw);
@@ -306,20 +316,30 @@ export const remote = {
         },
         onClose: (ch) => {
           trusted.delete(ch);
-          if (session) count();
+          if (!mine.cancelled) count();
         },
-        onError: (error) => status({ status: trusted.size ? "connected" : "error", error }),
+        onError: (error) => !mine.cancelled && status({ status: trusted.size ? "connected" : "error", error }),
       });
-      session = { stop, unsubscribe };
+      if (mine.cancelled) {
+        stop();
+        unsubscribe();
+        return;
+      }
+      mine.stop = stop;
+      mine.unsubscribe = unsubscribe;
     } catch {
       unsubscribe();
-      status({ status: "error", error: "The remote could not start in this browser." });
+      if (session === mine) session = null;
+      if (!mine.cancelled) status({ status: "error", error: "The remote could not start in this browser." });
     }
   },
 
   stop() {
-    session?.unsubscribe();
-    session?.stop();
+    if (session) {
+      session.cancelled = true;
+      session.unsubscribe();
+      session.stop();
+    }
     session = null;
     status({ status: "off", link: null, devices: 0, error: null });
   },
