@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyLink, exportImage, exportNet, exportStl } from "@/lib/export";
 import { canvas, emit, type Viewpoint } from "@/store/bus";
 import { actions, getCore, useStore } from "@/store/store";
+import { shapeTitle } from "@/wasm/forma";
 import { BENCHES, TOOLSET } from "./toolset";
 import { Formula } from "./Typeset";
 
@@ -28,6 +29,7 @@ function useCommands(): Command[] {
   const solid = useStore((s) => s.metrics.solid);
   const hist = useStore((s) => s.hist);
   const ui = useStore((s) => s.ui);
+  const printable = useStore((s) => s.scene.mode === "shapes" && !!s.shape?.ok && s.shape.solid);
   return useMemo(() => {
     const out: Command[] = [];
     const bench = BENCHES.find((b) => b.value === mode)!;
@@ -52,7 +54,7 @@ function useCommands(): Command[] {
     out.push({ id: "frame", group: "View", name: "Frame the model", key: "F", words: "zoom fit centre center", run: () => emit("frame") });
     for (const [v, name, key] of views) out.push({ id: `view-${v}`, group: "View", name, key: key || undefined, words: "camera isometric elevation plan", run: () => canvas()?.lookFrom(v) });
     out.push({ id: "lens", group: "View", name: ui.parallel ? "Use perspective" : "Use parallel projection", words: "orthographic camera lens", key: "5", run: () => actions.setUI({ parallel: !ui.parallel }) });
-    if (mode === "solid" || mode === "matrix")
+    if (mode === "solid" || mode === "matrix" || mode === "shapes")
       for (const [v, name] of [
         ["glass", "Draw as glass"],
         ["clay", "Draw as clay"],
@@ -70,10 +72,11 @@ function useCommands(): Command[] {
     if (solid) {
       out.push({ id: "stl", group: "Workspace", name: "Export for 3D printing", words: "stl mesh save", run: exportStl });
       out.push({ id: "net", group: "Workspace", name: "Export the net to print and fold", words: "svg paper template save", run: exportNet });
-    }
+    } else if (printable) out.push({ id: "stl", group: "Workspace", name: "Export for 3D printing", words: "stl mesh save", run: exportStl });
+    out.push({ id: "library", group: "Workspace", name: "Open the shape library", words: "shapes polyhedra curves fractals catalogue", key: "L", run: () => actions.setUI({ library: true, atlas: false, classroom: false }) });
     out.push({ id: "classroom", group: "Workspace", name: "Open Classroom", words: "students poll freeze teach", run: () => actions.setUI({ classroom: true, atlas: false }) });
     return out;
-  }, [mode, solid, hist, ui]);
+  }, [mode, solid, hist, ui, printable]);
 }
 
 /** Every word of the query must start some word of the command. Earlier matches in the name rank higher. */
@@ -114,7 +117,13 @@ export function Palette() {
       .map((id) => byId.get(id)!)
       .filter(Boolean)
       .map((e): Command => ({ id: `atlas:${e.id}`, group: "Math Atlas", name: e.title, icon: BENCHES.find((b) => b.value === e.model.mode)?.icon, about: <Formula text={e.formula} className="text-[1.15em]" />, run: () => actions.loadAtlas(e) }));
-    return [...found, ...formulas];
+    const shapes = core
+      .shapeSearch(query)
+      .slice(0, 8)
+      .map((id) => core.shape(id)!)
+      .filter(Boolean)
+      .map((sh): Command => ({ id: `shape:${sh.id}`, group: "Shapes", name: shapeTitle(sh.name), icon: BENCHES.find((b) => b.value === "shapes")?.icon, about: sh.family, run: () => actions.loadShape(sh.id) }));
+    return [...found, ...shapes, ...formulas];
   }, [query, commands]);
 
   useEffect(() => {

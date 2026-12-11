@@ -6,6 +6,7 @@ import { Stage } from "@/canvas/stage";
 import { heatColor } from "@/canvas/theme";
 import { FieldView } from "@/canvas/views/field";
 import { MatrixView } from "@/canvas/views/matrix";
+import { ShapesView } from "@/canvas/views/shapes";
 import { SolidView } from "@/canvas/views/solid";
 import { SurfaceView } from "@/canvas/views/surface";
 import { TrussView } from "@/canvas/views/truss";
@@ -14,6 +15,7 @@ import { actions, DRAWING, useStore } from "@/store/store";
 import { Chan, Group, loadCore } from "@/wasm/forma";
 import { Demonstration, Inspector, Status, Timeline, ToolDock, TopBar, ViewControls } from "./Chrome";
 import { AtlasDrawer, ClassroomDrawer } from "./Drawers";
+import { ShapeLibrary } from "./Library";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
 import { toolsFor } from "./toolset";
@@ -29,6 +31,7 @@ export default function Workspace() {
   const classroom = useStore((s) => s.ui.classroom);
   const present = useStore((s) => s.ui.present);
   const palette = useStore((s) => s.ui.palette);
+  const library = useStore((s) => s.ui.library);
 
   useEffect(() => {
     let stage: Stage | null = null;
@@ -49,6 +52,7 @@ export default function Workspace() {
         stage.register("field", new FieldView(stage));
         stage.register("matrix", new MatrixView(stage));
         stage.register("truss", new TrussView(stage));
+        stage.register("shapes", new ShapesView(stage));
         await actions.boot(core);
         if (dead) return;
         stage.start();
@@ -83,6 +87,15 @@ export default function Workspace() {
         (window as unknown as { __forma: unknown }).__forma = {
           store: useStore,
           actions,
+          shape: (id: string) => actions.loadShape(id),
+          // Build one shape straight from the engine: for checking the whole library in a browser.
+          buildShape: (id: string, params: Record<string, number> = {}) => {
+            const t = performance.now();
+            const r = core.shapeBuild(id, params);
+            return { ok: r.ok, error: r.error ?? null, ms: performance.now() - t, facts: r.facts?.length ?? 0 };
+          },
+          shapeIds: () => core.shapes().shapes.map((s) => s.id),
+          findShape: (name: string) => core.shapes().shapes.find((s) => [s.name, ...s.aka].some((n) => n.toLowerCase() === name.toLowerCase()))?.id ?? null,
           atlas: (id: string) => {
             const e = core.atlas().find((x) => x.id === id);
             if (e) actions.loadAtlas(e);
@@ -145,7 +158,9 @@ export default function Workspace() {
         else if (s.ui.tool === "measure" || (DRAWING.has(s.ui.tool) && s.scene.solid.shape)) actions.setTool("select");
         return;
       }
-      if (k === "a") return actions.setUI({ atlas: !s.ui.atlas, classroom: false });
+      if (k === "a") return actions.setUI({ atlas: !s.ui.atlas, classroom: false, library: false });
+      // L is the load tool on the truss bench; everywhere else it opens the shape library.
+      if (k === "l" && s.scene.mode !== "truss") return actions.setUI({ library: !s.ui.library, atlas: false, classroom: false });
       if (k === "f") return bus.dispatchEvent(new Event("frame"));
       if (k === "/") {
         e.preventDefault();
@@ -181,6 +196,7 @@ export default function Workspace() {
       <Status />
       {ready && atlas && <AtlasDrawer />}
       {ready && classroom && <ClassroomDrawer />}
+      {ready && library && <ShapeLibrary />}
       {ready && palette && <Palette />}
       {/* The binding tether is drawn above every panel so it can reach a chip inside one. */}
       <svg className="pointer-events-none fixed inset-0 z-50 h-full w-full" aria-hidden="true">

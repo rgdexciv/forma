@@ -29,9 +29,13 @@ export async function exportImage(transparent: boolean) {
 /** Binary STL of the solid, in millimetres. */
 export function exportStl() {
   const core = getCore();
-  const k = MM[useStore.getState().scene.solid.unit] ?? 1;
-  const pos = core.f32(Group.Solid, Chan.Positions);
-  const index = core.u32(Group.Solid, Chan.Indices);
+  const st = useStore.getState();
+  // A library shape has no unit of its own: one unit prints as one centimetre.
+  const library = st.scene.mode === "shapes";
+  const k = library ? 10 : (MM[st.scene.solid.unit] ?? 1);
+  const group = library ? Group.Shape : Group.Solid;
+  const pos = core.f32(group, Chan.Positions);
+  const index = core.u32(group, Chan.Indices);
   const count = index.length / 3;
   const out = new DataView(new ArrayBuffer(84 + count * 50));
   out.setUint32(80, count, true);

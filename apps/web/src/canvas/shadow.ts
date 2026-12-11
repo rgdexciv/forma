@@ -8,6 +8,7 @@ import {
   DoubleSide,
   Mesh,
   MaxEquation,
+  type Matrix4,
   NoBlending,
   OneFactor,
   PlaneGeometry,
@@ -95,6 +96,13 @@ export class GroundShadow {
     this.flat.uniforms.uTop.value = height;
     this.mesh.position.set(cx, cy, 0);
     this.mesh.scale.set(half, half, 1);
+    this.dirty = true;
+  }
+
+  /** Cast from where the solid really stands, for a model that is moved or turned as a whole. */
+  follow(world: Matrix4) {
+    this.caster.matrixAutoUpdate = false;
+    this.caster.matrix.copy(world);
     this.dirty = true;
   }
 

@@ -5,12 +5,12 @@
 import gsap from "gsap";
 import { create } from "zustand";
 import { reducedMotion } from "@/lib/format";
-import type { AtlasEntry, Core, Metrics, ShapeJson } from "@/wasm/forma";
+import { shapeTitle, type AtlasEntry, type Core, type Metrics, type ShapeInfo, type ShapeJson } from "@/wasm/forma";
 import { detectTheorem, evalEquation, planInverse, solveInverse } from "./equations";
 import { defaultBinding, isClosedShape, isDrivable, measureValue, MEASURES, setMeasure, starterEquations, volumeEquation } from "./measures";
 import { deleteWorkspace, lastWorkspaceId, listWorkspaces, loadWorkspace, saveWorkspace, type WorkspaceMeta } from "./persist";
 import { fetchScene, importHostKey, joinRoom, makeHostKeys, publishScene, secureId, signHost, verifyHost, type HostMessage, type Room, type RoomMessage } from "./room";
-import { emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
+import { DEFAULT_SHAPE, emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
 import { buildLink, clearLink, decodeScene, encodeScene, forkScene, readLink } from "./share";
 
 export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "measure" | "orbit" | "node" | "member" | "support" | "load" | "erase";
@@ -19,7 +19,7 @@ export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "
 export const DRAWING: ReadonlySet<Tool> = new Set<Tool>(["sketch", "rect", "circle", "ngon"]);
 
 /** Optional parts of each bench's drawing that can be shown or hidden. */
-export type Layer = "contours" | "mesh" | "floor" | "tangent" | "darts" | "flow" | "lattice" | "sphere" | "forces" | "deflection";
+export type Layer = "contours" | "mesh" | "floor" | "tangent" | "darts" | "flow" | "lattice" | "sphere" | "forces" | "deflection" | "faces" | "edges";
 
 export interface Submission {
   from: string;
@@ -75,6 +75,14 @@ export interface UI {
   /** Frames the camera on the model in 3D when true, flat when false. */
   frameIso: boolean;
   compare: Submission[];
+  /** The shape library is open. */
+  library: boolean;
+  /** A shape in four or more dimensions keeps turning. */
+  hyperSpin: boolean;
+  /** Turn in the xw, yw and zw planes, radians. */
+  hyper: [number, number, number];
+  /** A shape's animation is playing. */
+  shapePlaying: boolean;
 }
 
 export interface RoomState {
@@ -98,6 +106,10 @@ export interface State {
   metrics: Metrics;
   /** Bumped whenever the engine's solid buffers were rewritten. */
   rev: number;
+  /** The library shape last built, with its exact facts. */
+  shape: ShapeInfo | null;
+  /** Bumped whenever the engine's shape buffers were rewritten. */
+  shapeRev: number;
   ui: UI;
   hist: { canUndo: boolean; canRedo: boolean; undoLabel: string | null; redoLabel: string | null };
   workspaces: WorkspaceMeta[];
@@ -125,7 +137,7 @@ const initialUI: UI = {
   style: "glass",
   parallel: false,
   sides: 6,
-  layers: { contours: true, mesh: true, floor: true, tangent: false, darts: true, flow: true, lattice: true, sphere: false, forces: true, deflection: false },
+  layers: { contours: true, mesh: true, floor: true, tangent: false, darts: true, flow: true, lattice: true, sphere: false, forces: true, deflection: false, faces: true, edges: true },
   inspector: true,
   palette: false,
   rate: 1,
@@ -146,6 +158,10 @@ const initialUI: UI = {
   frameRev: 0,
   frameIso: false,
   compare: [],
+  library: false,
+  hyperSpin: true,
+  hyper: [0.45, 0.25, 0.15],
+  shapePlaying: false,
 };
 
 export const useStore = create<State>(() => ({
@@ -153,6 +169,8 @@ export const useStore = create<State>(() => ({
   scene: newScene(),
   metrics: EMPTY_METRICS,
   rev: 0,
+  shape: null,
+  shapeRev: 0,
   ui: initialUI,
   hist: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null },
   workspaces: [],
@@ -200,6 +218,19 @@ export function applySolid(s: SolidScene): Metrics {
   return EMPTY_METRICS;
 }
 
+/** Identity of the shape in the buffers now, so it is built once per change. */
+let shapeKey = "";
+
+/** Build the library shape if the scene shows one that is not built yet. */
+function buildShape(scene: Scene): Pick<State, "shape" | "shapeRev"> | null {
+  if (scene.mode !== "shapes") return null;
+  const known = core.shape(scene.shapes.id) ? scene.shapes : { id: core.shape(DEFAULT_SHAPE) ? DEFAULT_SHAPE : (core.shapes().shapes[0]?.id ?? ""), params: {} };
+  const key = `${known.id}|${JSON.stringify(known.params)}`;
+  if (key === shapeKey) return null;
+  shapeKey = key;
+  return { shape: known.id ? core.shapeBuild(known.id, known.params) : null, shapeRev: get().shapeRev + 1 };
+}
+
 function ui(patch: Partial<UI>) {
   set((st) => ({ ui: { ...st.ui, ...patch } }));
 }
@@ -224,7 +255,8 @@ interface Commit {
 
 function replaceScene(scene: Scene, commit?: Commit, solidChanged = true) {
   const metrics = solidChanged ? applySolid(scene.solid) : get().metrics;
-  set((st) => ({ scene, metrics, rev: solidChanged ? st.rev + 1 : st.rev }));
+  const shape = buildShape(scene);
+  set((st) => ({ scene, metrics, rev: solidChanged ? st.rev + 1 : st.rev, ...shape }));
   if (commit) {
     core.engine.history_push(commit.label, commit.key ?? "", JSON.stringify(scene));
     syncHistory();
@@ -277,9 +309,11 @@ function resetHistory(scene: Scene) {
 function openScene(scene: Scene, frameIso?: boolean) {
   halt();
   const metrics = applySolid(scene.solid);
+  const shape = buildShape(scene);
   set((st) => ({
     scene,
     metrics,
+    ...shape,
     rev: st.rev + 1,
     ui: {
       ...st.ui,
@@ -567,7 +601,8 @@ export const actions = {
     const scene = raw ? normalizeScene(JSON.parse(raw)) : null;
     if (scene) {
       const metrics = applySolid(scene.solid);
-      set((st) => ({ scene, metrics, rev: st.rev + 1, ui: { ...st.ui, pending: null, armed: null, trussPick: null } }));
+      const shape = buildShape(scene);
+      set((st) => ({ scene, metrics, ...shape, rev: st.rev + 1, ui: { ...st.ui, pending: null, armed: null, trussPick: null } }));
       scheduleSave();
     }
     syncHistory();
@@ -579,7 +614,8 @@ export const actions = {
     const scene = raw ? normalizeScene(JSON.parse(raw)) : null;
     if (scene) {
       const metrics = applySolid(scene.solid);
-      set((st) => ({ scene, metrics, rev: st.rev + 1, ui: { ...st.ui, pending: null, armed: null, trussPick: null } }));
+      const shape = buildShape(scene);
+      set((st) => ({ scene, metrics, ...shape, rev: st.rev + 1, ui: { ...st.ui, pending: null, armed: null, trussPick: null } }));
       scheduleSave();
     }
     syncHistory();
@@ -921,6 +957,31 @@ export const actions = {
     if (scene.mode === "solid" && scene.solid.view === "unfold") actions.animateUnfold(1);
     if (scene.mode === "matrix") actions.animateMatrix(1);
     void refreshWorkspaces();
+  },
+
+  // ---- shapes
+
+  /** Open a shape from the library on the Shapes bench. */
+  loadShape(id: string) {
+    const spec = core.shape(id);
+    if (!spec) return;
+    halt();
+    mutate((s) => ({ ...s, mode: "shapes", title: shapeTitle(spec.name), shapes: { id, params: {} } }), { label: `Open ${spec.name}` });
+    const st = get();
+    ui({ library: false, tool: "select", armed: null, pending: null, trussPick: null, shapePlaying: false, frameRev: st.ui.frameRev + 1, frameIso: spec.kind !== "flat" });
+    void refreshWorkspaces();
+  },
+
+  /** Change one parameter. Slider drags share a key so they undo as one step. */
+  setShapeParam(key: string, value: number, drag = false) {
+    if (!Number.isFinite(value)) return;
+    const spec = core.shape(get().scene.shapes.id);
+    const name = spec?.params.find((p) => p.key === key)?.name ?? key;
+    mutate((s) => ({ ...s, shapes: { ...s.shapes, params: { ...s.shapes.params, [key]: value } } }), { label: `Change ${name.toLowerCase()}`, key: drag ? `shape:${key}` : "" });
+  },
+
+  resetShapeParams() {
+    mutate((s) => ({ ...s, shapes: { ...s.shapes, params: {} } }), { label: "Reset the shape" });
   },
 
   animateMatrix(to: number) {

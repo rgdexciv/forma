@@ -66,6 +66,30 @@ export const BenchTruss = () => (
   </G>
 );
 
+/** An icosahedron seen down a vertex: the library of every shape. */
+export const BenchShapes = () => (
+  <G size={18}>
+    <F d="M12 7.600l4.600 7.600H7.400z" />
+    <path d="M12 2.500l8.200 4.750v9.500L12 21.500l-8.200-4.750v-9.500z" />
+    <path d="M12 7.600l4.600 7.600H7.400zM12 2.500v5.100M3.800 7.250L12 7.600l8.200-.350M20.200 7.250l-3.600 7.950 3.600 1.550M3.800 7.250l3.600 7.950-3.600 1.550M7.400 15.200L12 21.500l4.600-6.300" strokeWidth="1.1" />
+  </G>
+);
+
+export const Faces = () => (
+  <G>
+    <F d="M12 4l8 14H4z" />
+    <path d="M12 4l8 14H4z" />
+  </G>
+);
+export const Edges = () => (
+  <G>
+    <path d="M12 4l8 14H4z" strokeDasharray="0" />
+    <Dot x={12} y={4} />
+    <Dot x={20} y={18} />
+    <Dot x={4} y={18} />
+  </G>
+);
+
 // ------------------------------------------------------------------- draw
 
 export const Sketch = () => (

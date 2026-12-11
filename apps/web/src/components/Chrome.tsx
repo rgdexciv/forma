@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Box, ChevronDown, Download, Image as ImageIcon, Link2, Minus, Moon, PanelRight, Pause, Play, Plus, Presentation, Redo2, Scissors, Search, Sun, Trash2, Undo2 } from "lucide-react";
+import { BookOpen, Box, ChevronDown, Shapes as ShapesIcon, Download, Image as ImageIcon, Link2, Minus, Moon, PanelRight, Pause, Play, Plus, Presentation, Redo2, Scissors, Search, Sun, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { copyLink, exportImage, exportNet, exportStl } from "@/lib/export";
 import { fixed, short } from "@/lib/format";
@@ -10,6 +10,7 @@ import type { Mode } from "@/store/scene";
 import { actions, DRAWING, useStore, usesTime } from "@/store/store";
 import * as I from "./icons";
 import { FieldPanel, MatrixPanel, SurfacePanel, TrussPanel } from "./panels/Benches";
+import { ShapesPanel } from "./panels/ShapesPanel";
 import { SolidPanel } from "./panels/SolidPanel";
 import { BENCHES, hintFor, TOOLSET, type Item } from "./toolset";
 import { IconButton, Segmented, Slider, TextField, useDismiss } from "./ui";
@@ -86,6 +87,7 @@ function WorkspaceMenu() {
 
 function ExportMenu() {
   const solid = useStore((s) => s.metrics.solid && s.scene.mode === "solid");
+  const printable = useStore((s) => solid || (s.scene.mode === "shapes" && !!s.shape?.ok && s.shape.solid));
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
   const item = (name: string, about: string, icon: React.ReactNode, run: () => void, testId: string, off = false) => (
@@ -117,7 +119,7 @@ function ExportMenu() {
           {item("Copy a link", "Opens as an independent copy", <Link2 size={17} strokeWidth={1.75} />, () => void copyLink(), "export-link")}
           {item("Image", "PNG at twice screen size", <ImageIcon size={17} strokeWidth={1.75} />, () => void exportImage(false), "export-png")}
           {item("Image, no background", "PNG to place on a slide", <ImageIcon size={17} strokeWidth={1.75} strokeDasharray="3 2.500" />, () => void exportImage(true), "export-png-clear")}
-          {item("3D print", solid ? "STL in millimetres" : "Needs a solid", <Box size={17} strokeWidth={1.75} />, exportStl, "export-stl", !solid)}
+          {item("3D print", printable ? "STL in millimetres" : "Needs a solid", <Box size={17} strokeWidth={1.75} />, exportStl, "export-stl", !printable)}
           {item("Paper net", solid ? "SVG at true size: print, cut, fold" : "Needs a solid", <Scissors size={17} strokeWidth={1.75} />, exportNet, "export-net", !solid)}
         </div>
       )}
@@ -133,6 +135,7 @@ export function TopBar() {
   const theme = useStore((s) => s.ui.theme);
   const atlas = useStore((s) => s.ui.atlas);
   const classroom = useStore((s) => s.ui.classroom);
+  const library = useStore((s) => s.ui.library);
   const inspector = useStore((s) => s.ui.inspector);
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 p-3" data-tips>
@@ -173,10 +176,13 @@ export function TopBar() {
           <Redo2 size={18} strokeWidth={1.75} />
         </IconButton>
         <Divider className="max-md:hidden" />
-        <IconButton tip="below" label="Math Atlas" hint="40 formulas, each with a model." shortcut="A" pressed={atlas} data-testid="atlas-open" onClick={() => actions.setUI({ atlas: !atlas, classroom: false })}>
+        <IconButton tip="below" label="Shape library" hint="Every named shape, with exact measures." shortcut="L" pressed={library} data-testid="library-open" onClick={() => actions.setUI({ library: !library, atlas: false, classroom: false })}>
+          <ShapesIcon size={18} strokeWidth={1.75} />
+        </IconButton>
+        <IconButton tip="below" label="Math Atlas" hint="40 formulas, each with a model." shortcut="A" pressed={atlas} data-testid="atlas-open" onClick={() => actions.setUI({ atlas: !atlas, classroom: false, library: false })}>
           <BookOpen size={18} strokeWidth={1.75} />
         </IconButton>
-        <IconButton tip="below" label="Classroom" hint="Freeze, share, poll and compare." pressed={classroom} data-testid="classroom-open" onClick={() => actions.setUI({ classroom: !classroom, atlas: false })}>
+        <IconButton tip="below" label="Classroom" hint="Freeze, share, poll and compare." pressed={classroom} data-testid="classroom-open" onClick={() => actions.setUI({ classroom: !classroom, atlas: false, library: false })}>
           <Presentation size={18} strokeWidth={1.75} />
         </IconButton>
         <ExportMenu />
@@ -304,6 +310,7 @@ export function Inspector() {
         {ready && mode === "field" && <FieldPanel />}
         {ready && mode === "matrix" && <MatrixPanel />}
         {ready && mode === "truss" && <TrussPanel />}
+        {ready && mode === "shapes" && <ShapesPanel />}
         {!ready && <p className="px-4 py-5 text-ink-2">Starting the geometry engine…</p>}
       </div>
     </aside>
@@ -399,7 +406,7 @@ export function ViewControls() {
         <ViewCube />
       </div>
       <div className="panel arrive pointer-events-auto flex items-center !rounded-[15px] p-1" role="group" aria-label="View" style={stagger(5, "0px", "14px")}>
-        {(mode === "solid" || mode === "matrix") && (
+        {(mode === "solid" || mode === "matrix" || mode === "shapes") && (
           <>
             {styles.map((s) => (
               <IconButton key={s.id} small tip="above" className="!h-[2.1rem] !w-[2.1rem] !rounded-[11px]" label={s.name} hint={s.about} pressed={style === s.id} data-testid={`style-${s.id}`} onClick={() => actions.setUI({ style: s.id })}>

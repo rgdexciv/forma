@@ -4,7 +4,7 @@
 
 import type { ShapeJson } from "@/wasm/forma";
 
-export type Mode = "solid" | "surface" | "field" | "matrix" | "truss";
+export type Mode = "solid" | "surface" | "field" | "matrix" | "truss" | "shapes";
 
 export type MeasureId =
   | "width"
@@ -90,6 +90,13 @@ export interface TrussScene {
   loads: { node: number; force: [number, number, number]; driver?: string }[];
 }
 
+export interface ShapesScene {
+  /** A shape in the library. */
+  id: string;
+  /** Values of its parameters that differ from the defaults. */
+  params: Record<string, number>;
+}
+
 export interface Scene {
   v: 1;
   id: string;
@@ -101,7 +108,10 @@ export interface Scene {
   field: FieldScene;
   matrix: MatrixScene;
   truss: TrussScene;
+  shapes: ShapesScene;
 }
+
+export const DEFAULT_SHAPE = "truncated-icosahedron";
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -211,6 +221,7 @@ export function newScene(): Scene {
     field: { fx: "-y", fy: "x", fz: "0", half: 3, speed: 1, flux: { kind: "sphere", size: 1.5, center: [0, 0, 0] } },
     matrix: { m: [2, 1, 0, 1, 2, 0, 0, 0, 1], eigen: true },
     truss: structuredClone(TRUSS_PRESETS.triangle),
+    shapes: { id: DEFAULT_SHAPE, params: {} },
   };
 }
 
@@ -223,7 +234,7 @@ const MEASURE_IDS = new Set<string>([
   "width", "depth", "height", "radius", "sides", "sideA", "sideB", "sideC", "angleA", "angleB", "angleC",
   "baseArea", "basePerimeter", "volume", "surfaceArea", "lateralArea", "vertices", "edges", "faces", "time",
 ]);
-const MODES: Mode[] = ["solid", "surface", "field", "matrix", "truss"];
+const MODES: Mode[] = ["solid", "surface", "field", "matrix", "truss", "shapes"];
 const VIEWS: SolidTool[] = ["none", "slice", "unfold", "cubes", "optimize"];
 const UNITS = ["mm", "cm", "m", "in"];
 const NAME = /^[\p{L}_][\p{L}\p{N}_]{0,31}$/u;
@@ -361,6 +372,17 @@ function cleanTruss(raw: unknown, fallback: TrussScene): TrussScene {
   return { space: r.space === true, nodes: nodes as [number, number, number][], members, supports, loads };
 }
 
+/** The id is checked here for form only; the engine refuses ids it does not know and clamps every value to its range. */
+function cleanShapes(raw: unknown): ShapesScene {
+  const r = rec(raw);
+  const id = typeof r.id === "string" && /^[a-z0-9-]{1,64}$/.test(r.id) ? r.id : DEFAULT_SHAPE;
+  const params: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rec(r.params)).slice(0, 32)) {
+    if (/^[a-z][a-z0-9_]{0,23}$/.test(k) && !UNSAFE_KEYS.has(k) && finite(v) && Math.abs(v) <= 1e9) params[k] = v;
+  }
+  return { id, params };
+}
+
 /**
  * Accept a scene from storage, a link or another person. Returns a scene
  * rebuilt from checked values, or null when the input is not a scene at all.
@@ -400,5 +422,6 @@ export function normalizeScene(raw: unknown): Scene | null {
     },
     matrix: { m, eigen: matrix.eigen === true },
     truss: cleanTruss(r.truss, base.truss),
+    shapes: cleanShapes(r.shapes),
   };
 }

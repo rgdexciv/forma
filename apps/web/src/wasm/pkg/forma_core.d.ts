@@ -132,6 +132,20 @@ export class Engine {
      */
     set_shape(shape_json: string): boolean;
     /**
+     * Build a library shape into the Shape* and Hyper buffers. `params` is
+     * a JSON object of values by key. Returns its facts, notes, animation and
+     * framing as JSON.
+     */
+    shape_build(id: string, params: string): string;
+    /**
+     * The shape library: families and every shape with its parameters.
+     */
+    static shapes_catalog(): string;
+    /**
+     * Ids of shapes matching the query, best first, as a JSON array.
+     */
+    static shapes_search(query: string, family: string): string;
+    /**
      * Cut the solid with a plane. Fills the section buffers.
      */
     slice(px: number, py: number, pz: number, nx: number, ny: number, nz: number): string;
@@ -196,6 +210,29 @@ export enum Group {
     WarpEdges = 15,
     Truss = 16,
     Samples = 17,
+    /**
+     * A library shape: its faces and surfaces.
+     */
+    Shape = 18,
+    /**
+     * A library shape's lines, by tone.
+     */
+    ShapeInk = 19,
+    ShapeFaint = 20,
+    ShapeAccent = 21,
+    /**
+     * A library shape's point cloud.
+     */
+    ShapePoints = 22,
+    /**
+     * A shape in four or more dimensions: `Positions` holds `dim` coordinates
+     * per vertex, `Indices` its surface triangles.
+     */
+    Hyper = 23,
+    /**
+     * Edges of the same shape, as index pairs in `Indices`.
+     */
+    HyperEdges = 24,
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -238,6 +275,9 @@ export interface InitOutput {
     readonly engine_sample: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => number;
     readonly engine_set_profile: (a: number, b: number, c: number) => number;
     readonly engine_set_shape: (a: number, b: number, c: number) => number;
+    readonly engine_shape_build: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly engine_shapes_catalog: (a: number) => void;
+    readonly engine_shapes_search: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_slice: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly engine_solve: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => void;
     readonly engine_spline: (a: number, b: number, c: number, d: number, e: number) => void;

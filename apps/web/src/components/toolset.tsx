@@ -39,6 +39,7 @@ export const BENCHES: { value: Mode; label: string; about: string; icon: ReactNo
   { value: "field", label: "Field", about: "Watch a vector field flow and measure its flux.", icon: <I.BenchField /> },
   { value: "matrix", label: "Matrix", about: "See a 3 by 3 matrix bend space, with its eigenvectors.", icon: <I.BenchMatrix /> },
   { value: "truss", label: "Truss", about: "Build a truss and read the force in every member.", icon: <I.BenchTruss /> },
+  { value: "shapes", label: "Shapes", about: "Every named shape, exact: from a circle to the 600-cell.", icon: <I.BenchShapes /> },
 ];
 
 export const TOOLSET: Record<Mode, { title: string; items: Item[] }[]> = {
@@ -122,6 +123,16 @@ export const TOOLSET: Record<Mode, { title: string; items: Item[] }[]> = {
       items: [
         { layer: "forces", name: "Forces", about: "The axial force on every member.", icon: <I.Forces /> },
         { layer: "deflection", name: "Deflection", about: "The loaded shape, magnified until it can be seen.", icon: <I.Deflect /> },
+      ],
+    },
+  ],
+  shapes: [
+    { title: "Tools", items: [{ ...look, name: "Look", about: "Drag to turn the view around the shape.", hint: "Drag to orbit, scroll to zoom. Press L to open the library." }, orbit] },
+    {
+      title: "Show",
+      items: [
+        { layer: "faces", name: "Faces", about: "Faces, filled regions and surfaces.", icon: <I.Faces /> },
+        { layer: "edges", name: "Edges", about: "Edges, outlines and curves.", icon: <I.Edges /> },
       ],
     },
   ],

@@ -715,6 +715,94 @@ export class Engine {
         return ret !== 0;
     }
     /**
+     * Build a library shape into the Shape* and Hyper buffers. `params` is
+     * a JSON object of values by key. Returns its facts, notes, animation and
+     * framing as JSON.
+     * @param {string} id
+     * @param {string} params
+     * @returns {string}
+     */
+    shape_build(id, params) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(id, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(params, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_export(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_export(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            wasm.engine_shape_build(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred3_0 = r0;
+            deferred3_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * The shape library: families and every shape with its parameters.
+     * @returns {string}
+     */
+    static shapes_catalog() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_shapes_catalog(retptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Ids of shapes matching the query, best first, as a JSON array.
+     * @param {string} query
+     * @param {string} family
+     * @returns {string}
+     */
+    static shapes_search(query, family) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(query, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(family, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_export(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_export(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            wasm.engine_shapes_search(retptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred3_0 = r0;
+            deferred3_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
      * Cut the solid with a plane. Fills the section buffers.
      * @param {number} px
      * @param {number} py
@@ -959,7 +1047,7 @@ if (Symbol.dispose) Engine.prototype[Symbol.dispose] = Engine.prototype.free;
 
 /**
  * Which buffer set to read.
- * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17}
+ * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24}
  */
 export const Group = Object.freeze({
     Solid: 0, "0": "Solid",
@@ -980,6 +1068,29 @@ export const Group = Object.freeze({
     WarpEdges: 15, "15": "WarpEdges",
     Truss: 16, "16": "Truss",
     Samples: 17, "17": "Samples",
+    /**
+     * A library shape: its faces and surfaces.
+     */
+    Shape: 18, "18": "Shape",
+    /**
+     * A library shape's lines, by tone.
+     */
+    ShapeInk: 19, "19": "ShapeInk",
+    ShapeFaint: 20, "20": "ShapeFaint",
+    ShapeAccent: 21, "21": "ShapeAccent",
+    /**
+     * A library shape's point cloud.
+     */
+    ShapePoints: 22, "22": "ShapePoints",
+    /**
+     * A shape in four or more dimensions: `Positions` holds `dim` coordinates
+     * per vertex, `Indices` its surface triangles.
+     */
+    Hyper: 23, "23": "Hyper",
+    /**
+     * Edges of the same shape, as index pairs in `Indices`.
+     */
+    HyperEdges: 24, "24": "HyperEdges",
 });
 function __wbg_get_imports() {
     const import0 = {

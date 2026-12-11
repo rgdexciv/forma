@@ -125,11 +125,68 @@ export interface AtlasEntry {
   model: { mode: "solid" | "surface" | "field" | "matrix" | "truss"; params: Record<string, unknown> };
 }
 
+export interface ShapeParam {
+  key: string;
+  name: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  /** Not empty: a choice, and the value is an index. */
+  options: string[];
+  log: boolean;
+}
+
+export type ShapeKind = "flat" | "space" | "hyper";
+
+export interface ShapeSpec {
+  id: string;
+  name: string;
+  family: string;
+  also: string[];
+  aka: string[];
+  about: string;
+  kind: ShapeKind;
+  tier: "Basic" | "Intermediate" | "Advanced";
+  params: ShapeParam[];
+}
+
+export interface ShapeCatalog {
+  families: { name: string; tier: string }[];
+  shapes: ShapeSpec[];
+}
+
+export interface ShapeFact {
+  label: string;
+  value?: number;
+  text?: string;
+  exact?: string;
+  unit: "" | "len" | "area" | "vol" | "deg" | "count";
+}
+
+export interface ShapeInfo {
+  ok: boolean;
+  error?: string;
+  kind: ShapeKind;
+  solid: boolean;
+  facts: ShapeFact[];
+  notes: string[];
+  shader: { kind: "mandelbrot" | "julia" | "mandelbulb"; params: number[] } | null;
+  /** Position xyz then rotation quaternion xyzw, per frame. */
+  frames: number[][];
+  frames_mode: "" | "body" | "marker";
+  hyper: { dim: number; verts: number; edges: number; tris: number } | null;
+  bounds: [number, number, number, number, number, number] | null;
+  counts: { triangles: number; segments: number; points: number };
+}
+
 export class Core {
   readonly engine: Engine;
   private memory: WebAssembly.Memory;
   private parseCache = new Map<string, ParseResult>();
   private catalog: AtlasEntry[] | null = null;
+  private shapeCatalog: ShapeCatalog | null = null;
+  private shapeIndex: Map<string, ShapeSpec> | null = null;
 
   constructor(engine: Engine, memory: WebAssembly.Memory) {
     this.engine = engine;
@@ -244,12 +301,35 @@ export class Core {
     return JSON.parse(Engine.atlas_search(query, level, subject));
   }
 
+  /** The shape library, parsed once. */
+  shapes(): ShapeCatalog {
+    if (!this.shapeCatalog) this.shapeCatalog = JSON.parse(Engine.shapes_catalog()) as ShapeCatalog;
+    return this.shapeCatalog;
+  }
+
+  shape(id: string): ShapeSpec | undefined {
+    if (!this.shapeIndex) this.shapeIndex = new Map(this.shapes().shapes.map((s) => [s.id, s]));
+    return this.shapeIndex.get(id);
+  }
+
+  shapeSearch(query: string, family = ""): string[] {
+    return JSON.parse(Engine.shapes_search(query, family));
+  }
+
+  /** Build a shape into the engine's Shape and Hyper buffers. */
+  shapeBuild(id: string, params: Record<string, number>): ShapeInfo {
+    return JSON.parse(this.engine.shape_build(id, JSON.stringify(params)));
+  }
+
   historyStatus(): { can_undo: boolean; can_redo: boolean; undo_label: string | null; redo_label: string | null } {
     return JSON.parse(this.engine.history_status());
   }
 }
 
 let pending: Promise<Core> | null = null;
+
+/** A shape's name as a heading: the library keeps names as they are written in a sentence. */
+export const shapeTitle = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 /** Load and instantiate the WebAssembly core once. */
 export function loadCore(): Promise<Core> {

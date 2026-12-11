@@ -10,7 +10,7 @@ import { BENCHES } from "./toolset";
 import { Formula } from "./Typeset";
 import { IconButton, Section, Segmented, Toggle } from "./ui";
 
-function Drawer({ title, onClose, children, testId, wide }: { title: string; onClose: () => void; children: React.ReactNode; testId: string; wide?: boolean }) {
+export function Drawer({ title, onClose, children, testId, wide }: { title: string; onClose: () => void; children: React.ReactNode; testId: string; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
