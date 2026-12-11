@@ -26,6 +26,20 @@ Free to use in the browser, with no accounts, tiers or paywalls. A first visit n
 
 **Truss bench**: build a plane or space truss with pinned and roller supports and loads. Members are solved by the direct stiffness method on every edit and coloured by axial force: blue for tension, red for compression. The loaded shape can be drawn with its movement magnified.
 
+**Shapes bench and library**: 363 named shapes, from a circle to the 600-cell, built exactly and measured exactly. Press `L` (or the library button) to search them by name or another name ("soccer ball", "trapezium", "glome"). Every shape has its own controls and a table of exact measures: the closed form as written on paper, and its value to ten figures. Families: everyday flat shapes, triangles, quadrilaterals, polygons by side count, basic solids, curved flat shapes, star polygons, symbols, prisms and their kin, the Platonic, Archimedean, Catalan, Kepler–Poinsot and all 92 Johnson solids, other polyhedra, conic sections and classic curves, spirals, curved solids and surfaces, topological shapes, fractals, tilings, and shapes in four and more dimensions.
+
+The shapes that cannot be drawn whole are still drawn exactly:
+
+- A megagon or myriagon can be zoomed into one corner. Each corner turns by less than a thousandth of a degree, which no zoom can show, so a radial stretch magnifies only the direction toward the centre: the edges stay straight and the circle they fall short of stays curved. The numbers are always the true ones.
+- The apeirogon is drawn in the Poincaré disk of the hyperbolic plane, where all of its infinitely many vertices fit; a slider walks along it, one vertex to the next.
+- The Alexander horned sphere grows new horns as you zoom, so it is complete to the screen's resolution at every scale.
+- The gömböc is a closed-form convex body with one stable and one unstable point of balance, proved by the tests; drop it in any position and it rolls to rest the same way up.
+- The Möbius strip and Klein bottle are measured for what they have (area, edges, Euler characteristic, one side); the strip can be thickened into a solid with a volume, and the Klein bottle has a four-dimensional version that does not pass through itself.
+- Kepler–Poinsot solids are cut by their own face planes, so the volume you see and the volume counted with density are both exact, and the visible surface is a closed solid that can be printed.
+- The Calabi–Yau manifold is six-dimensional: Forma draws Hanson's exact slice of the quintic, including its infinite ends, and sweeps through the other slices.
+
+Shapes in four and more dimensions turn in their own space and are projected live; colour is the hidden coordinate. The Mandelbrot and Julia sets and the Mandelbulb are computed per pixel on the GPU.
+
 **View**: solids are drawn as refracting glass, opaque clay or x-ray, in perspective or parallel projection. A view cube turns with the model: click a face to look from that side, drag it to orbit. `Ctrl K` opens a command list with every tool, view, export and formula.
 
 **Export**: an image (with or without background), an STL in millimetres for 3D printing, the unfolded net as an SVG at true size to print, cut and fold, or a link that opens as an independent copy.
@@ -45,6 +59,8 @@ crates/forma-core        Rust. Geometry, equations and solvers, compiled to WebA
   engineering/           linalg (eigen, SVD, sparse CG), fields (RK4, flux, surfaces),
                          truss (direct stiffness)
   atlas/                 the formula catalogue and its search
+  shapes/                the shape library: kit (meshes, tubes, revolution, implicit surfaces,
+                         quadrature), one module per family, catalogue and search
   history.rs             undo and redo
 apps/web                 TypeScript. Next.js, Three.js, GSAP, Tailwind.
   src/wasm               the compiled package and a typed wrapper
@@ -74,7 +90,7 @@ npm run dev          # http://localhost:5180
 To change the Rust core you need Rust with the `wasm32-unknown-unknown` target and `wasm-pack`:
 
 ```bash
-cargo test -p forma-core     # 117 tests
+cargo test -p forma-core     # all Rust tests, including every shape
 bash scripts/build-wasm.sh   # rebuilds apps/web/src/wasm/pkg and apps/web/public/wasm
 ```
 
@@ -110,7 +126,7 @@ Known limit: students are anonymous, so a poll counts one vote per connection, a
 
 ## Keyboard
 
-`Ctrl+K` or `/` opens the command list. `Ctrl+Z` / `Ctrl+Y` undo and redo. `Esc` cancels.
+`Ctrl+K` or `/` opens the command list. `L` opens the shape library (on the truss bench `L` is the load tool). `Ctrl+Z` / `Ctrl+Y` undo and redo. `Esc` cancels.
 
 - Solid: `S` sketch, `R` rectangle, `C` circle, `G` polygon, `V` select, `P` pull, `M` measure, `O` orbit.
 - Truss: `V` select, `J` joint, `M` member, `U` support, `L` load, `E` erase, `O` orbit.

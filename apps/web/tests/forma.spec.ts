@@ -831,3 +831,91 @@ test("hostile links cannot stall the page or smuggle out-of-range values in", as
   // And the page is still alive and usable.
   await expect(tid(p, "m-volume")).toBeVisible();
 });
+
+// ------------------------------------------------------------------ shapes
+
+const shapeId = (page: Page, name: string): Promise<string> => page.evaluate((n) => window.__forma.findShape(n), name);
+const fact = (page: Page, label: string) => tid(page, "shape-facts").locator(`[data-fact="${label}"]`);
+
+test("shape library: search by another name, open, and read exact measures", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("l");
+  await expect(tid(page, "library")).toBeVisible();
+  await tid(page, "library-search").fill("soccer ball");
+  await tid(page, "library-search").press("Enter");
+  await expect(tid(page, "library")).toHaveCount(0);
+  await expect(tid(page, "shape-name")).toHaveText(/truncated icosahedron/i);
+  expect(await state<string>(page, "s.scene.mode")).toBe("shapes");
+  await expect(fact(page, "Vertices")).toContainText("60");
+  await expect(fact(page, "Edges")).toContainText("90");
+  await expect(fact(page, "Faces")).toContainText("32");
+  // Next and previous walk the family without the library.
+  await tid(page, "shape-next").click();
+  await expect(tid(page, "shape-name")).not.toHaveText(/truncated icosahedron/i);
+  await page.keyboard.press("Control+z");
+  await expect(tid(page, "shape-name")).toHaveText(/truncated icosahedron/i);
+});
+
+test("every shape in the library builds in the browser", async ({ page }) => {
+  test.setTimeout(600_000);
+  await open(page);
+  const ids: string[] = await page.evaluate(() => window.__forma.shapeIds());
+  expect(ids.length).toBeGreaterThanOrEqual(363);
+  const failed: string[] = [];
+  const slow: string[] = [];
+  for (let i = 0; i < ids.length; i += 25) {
+    const batch = await page.evaluate((list: string[]) => list.map((id) => ({ id, ...window.__forma.buildShape(id) })), ids.slice(i, i + 25));
+    for (const r of batch) {
+      if (!r.ok || r.facts === 0) failed.push(`${r.id}: ${r.error ?? "no facts"}`);
+      if (r.ms > 1500) slow.push(`${r.id} ${Math.round(r.ms)} ms`);
+    }
+  }
+  expect(failed).toEqual([]);
+  expect(slow).toEqual([]);
+});
+
+test("the user's hard cases are exact: megagon corner, apeirogon, gömböc, 4D and the Kepler–Poinsot volumes", async ({ page }) => {
+  await open(page);
+  // A megagon has a million straight sides: zoomed in, a corner is a corner.
+  await page.evaluate((id) => window.__forma.shape(id), await shapeId(page, "megagon"));
+  await settle(page);
+  await expect(tid(page, "shape-facts")).toContainText("1,000,000");
+  const zoom = tid(page, "param-zoom");
+  await expect(zoom).toBeVisible();
+  // React watches the value through the native setter, so set it the way a hand on the slider would.
+  await zoom.evaluate((el: HTMLInputElement) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, el.max);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(await state<number>(page, "s.scene.shapes.params.zoom")).toBeGreaterThan(1e5);
+  expect(await state<boolean>(page, "s.shape.ok")).toBe(true);
+  expect(await state<number>(page, "s.shape.counts.segments")).toBeGreaterThan(0);
+
+  // The apeirogon fits all of its vertices in a finite disk.
+  await page.evaluate((id) => window.__forma.shape(id), await shapeId(page, "apeirogon"));
+  await settle(page);
+  expect(await state<boolean>(page, "s.shape.ok")).toBe(true);
+  expect(await state<number>(page, "s.shape.counts.segments")).toBeGreaterThan(50);
+
+  // The gömböc rights itself: it carries an animation.
+  // It starts rolling at once, and 100,000 triangles of glass are slow in a software renderer: do not wait for the camera.
+  await page.evaluate((id) => window.__forma.shape(id), await shapeId(page, "gömböc"));
+  await expect.poll(() => state<string>(page, "s.scene.shapes.id")).toBe("gomboc");
+  expect(await state<number>(page, "s.shape.frames.length")).toBeGreaterThan(10);
+  expect(await state<string>(page, "s.shape.frames_mode")).toBe("body");
+  await expect(tid(page, "shape-play")).toBeVisible();
+  expect(await state<boolean>(page, "s.shape.solid")).toBe(true);
+
+  // A tesseract turns in four dimensions.
+  await page.evaluate((id) => window.__forma.shape(id), await shapeId(page, "tesseract"));
+  await settle(page);
+  expect(await state<number>(page, "s.shape.hyper.dim")).toBe(4);
+  expect(await state<number>(page, "s.shape.hyper.verts")).toBe(16);
+  await expect(tid(page, "hyper-spin")).toBeVisible();
+
+  // Kepler–Poinsot solids are measured as the solid you see, and drawn as one.
+  await page.evaluate((id) => window.__forma.shape(id), await shapeId(page, "small stellated dodecahedron"));
+  await settle(page);
+  expect(await state<boolean>(page, "s.shape.solid")).toBe(true);
+  await expect(tid(page, "shape-facts")).toContainText(/volume/i);
+});
