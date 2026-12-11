@@ -11,6 +11,7 @@ pub mod engineering;
 pub mod geometry;
 pub mod history;
 pub mod math;
+pub mod shapes;
 
 use engineering::fields::{arrows, Particles, Surface, VectorField};
 use engineering::{linalg, truss};
@@ -49,6 +50,19 @@ pub enum Group {
     WarpEdges,
     Truss,
     Samples,
+    /// A library shape: its faces and surfaces.
+    Shape,
+    /// A library shape's lines, by tone.
+    ShapeInk,
+    ShapeFaint,
+    ShapeAccent,
+    /// A library shape's point cloud.
+    ShapePoints,
+    /// A shape in four or more dimensions: `Positions` holds `dim` coordinates
+    /// per vertex, `Indices` its surface triangles.
+    Hyper,
+    /// Edges of the same shape, as index pairs in `Indices`.
+    HyperEdges,
 }
 
 /// Which channel of the set. `Indices` and `TriFace` are `u32`, the rest `f32`.
@@ -92,6 +106,14 @@ pub struct Engine {
     warp_edges: Ribbon,
     truss: Ribbon,
     samples: Vec<f32>,
+    shape_mesh: MeshBuffers,
+    shape_vals: Vec<f32>,
+    shape_lines: [Ribbon; 3],
+    shape_points: Vec<f32>,
+    shape_point_vals: Vec<f32>,
+    hyper_coords: Vec<f32>,
+    hyper_tris: Vec<u32>,
+    hyper_edges: Vec<u32>,
     history: History,
     cache: HashMap<String, Result<Rc<Ast>, ParseError>>,
 }
@@ -182,6 +204,14 @@ impl Engine {
             warp_edges: Ribbon::default(),
             truss: Ribbon::default(),
             samples: Vec::new(),
+            shape_mesh: MeshBuffers::default(),
+            shape_vals: Vec::new(),
+            shape_lines: Default::default(),
+            shape_points: Vec::new(),
+            shape_point_vals: Vec::new(),
+            hyper_coords: Vec::new(),
+            hyper_tris: Vec::new(),
+            hyper_edges: Vec::new(),
             history: History::default(),
             cache: HashMap::new(),
         }
@@ -213,6 +243,20 @@ impl Engine {
             Group::WarpEdges => ribbon_chan(&self.warp_edges, chan),
             Group::Truss => ribbon_chan(&self.truss, chan),
             Group::Samples => raw_chan(&self.samples, None, chan),
+            Group::Shape => mesh_chan(&self.shape_mesh, Some(&self.shape_vals), chan),
+            Group::ShapeInk => ribbon_chan(&self.shape_lines[0], chan),
+            Group::ShapeFaint => ribbon_chan(&self.shape_lines[1], chan),
+            Group::ShapeAccent => ribbon_chan(&self.shape_lines[2], chan),
+            Group::ShapePoints => raw_chan(&self.shape_points, Some(&self.shape_point_vals), chan),
+            Group::Hyper => match chan {
+                Chan::Positions => f32s(&self.hyper_coords),
+                Chan::Indices => u32s(&self.hyper_tris),
+                _ => (0, 0),
+            },
+            Group::HyperEdges => match chan {
+                Chan::Indices => u32s(&self.hyper_edges),
+                _ => (0, 0),
+            },
         }
     }
 
@@ -762,6 +806,72 @@ impl Engine {
     /// Ids of matching entries, best first, as a JSON array.
     pub fn atlas_search(query: &str, level: &str, subject: &str) -> String {
         serde_json::to_string(&atlas::catalog::search(query, level, subject)).unwrap_or_else(|_| "[]".into())
+    }
+
+    // -------------------------------------------------------------- shapes --
+
+    /// The shape library: families and every shape with its parameters.
+    pub fn shapes_catalog() -> String {
+        shapes::catalog_json()
+    }
+
+    /// Ids of shapes matching the query, best first, as a JSON array.
+    pub fn shapes_search(query: &str, family: &str) -> String {
+        serde_json::to_string(&shapes::search(query, family)).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Build a library shape into the Shape* and Hyper buffers. `params` is
+    /// a JSON object of values by key. Returns its facts, notes, animation and
+    /// framing as JSON.
+    pub fn shape_build(&mut self, id: &str, params: &str) -> String {
+        let p: serde_json::Value = serde_json::from_str(params).unwrap_or(json!({}));
+        self.shape_mesh.clear();
+        self.shape_vals.clear();
+        for r in &mut self.shape_lines {
+            r.clear();
+        }
+        self.shape_points.clear();
+        self.shape_point_vals.clear();
+        self.hyper_coords.clear();
+        self.hyper_tris.clear();
+        self.hyper_edges.clear();
+        let (b, _) = match shapes::build(id, &p) {
+            Ok(r) => r,
+            Err(e) => return err_json(e),
+        };
+        let m = &b.mesh;
+        for (p, n) in m.pos.iter().zip(&m.nrm) {
+            self.shape_mesh.positions.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
+            self.shape_mesh.normals.extend_from_slice(&[n.x as f32, n.y as f32, n.z as f32]);
+        }
+        for t in &m.tri {
+            self.shape_mesh.indices.extend_from_slice(t);
+        }
+        self.shape_vals.extend_from_slice(&m.val);
+        for l in &b.lines {
+            let r = &mut self.shape_lines[match l.tone {
+                shapes::Tone::Ink => 0,
+                shapes::Tone::Faint => 1,
+                shapes::Tone::Accent => 2,
+            }];
+            r.polyline(&l.pts, l.closed);
+        }
+        for q in &b.points {
+            self.shape_points.extend_from_slice(&[q.x as f32, q.y as f32, q.z as f32]);
+        }
+        self.shape_point_vals.extend_from_slice(&b.point_vals);
+        if let Some(h) = &b.hyper {
+            self.hyper_coords.extend(h.coords.iter().map(|&c| c as f32));
+            for t in &h.tris {
+                self.hyper_tris.extend_from_slice(t);
+            }
+            for e in &h.edges {
+                self.hyper_edges.extend_from_slice(e);
+            }
+        }
+        let mut info = b.info();
+        info["ok"] = json!(true);
+        info.to_string()
     }
 
     // ------------------------------------------------------------- history --
