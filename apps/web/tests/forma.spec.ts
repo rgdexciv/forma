@@ -880,6 +880,8 @@ test("a phone remote steers the big screen, and only with the key from its code"
   await expect(tid(phone, "remote-title")).toBeVisible();
   await expect.poll(() => state<number>(page, "s.ui.remote.devices")).toBe(1);
   await expect(tid(phone, "remote-step")).toContainText("Step 1 of 2");
+  // The big screen is the page on show, as in class: a background tab pauses its animations.
+  await page.bringToFront();
 
   await tid(phone, "remote-view-bottom").click();
   await expect.poll(() => page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(Math.PI / 2);

@@ -11,6 +11,7 @@
 // Everything that arrives is checked here before anyone acts on it.
 
 import type { Viewpoint } from "@/store/bus";
+import { fromBase64Url, toBase64Url } from "./link/bytes";
 import { Link } from "./link/link";
 
 export type Via = "net" | "tab";
@@ -24,6 +25,13 @@ export interface Pairing {
   /** The one-time key a remote must present. */
   key: string;
   via: Via;
+  /** The stage's public key (P-256, base64url): phones accept only what it signed. Empty between tabs. */
+  pub: string;
+}
+
+/** The stage's half of a pairing: with the private key that signs everything it says. */
+export interface StagePairing extends Pairing {
+  sign: CryptoKey | null;
 }
 
 /** One open line to the other side. */
@@ -34,24 +42,30 @@ export interface Channel {
 
 const ID = /^forma-[a-z0-9]{20}$/;
 const KEY = /^[A-Za-z0-9_-]{22}$/;
+/** An uncompressed P-256 point, 65 bytes, in base64url. */
+const PUB = /^[A-Za-z0-9_-]{87}$/;
 
 function randomText(n: number, alphabet: string): string {
   const bytes = crypto.getRandomValues(new Uint8Array(n));
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
-export function newPairing(via: Via): Pairing {
-  return {
-    id: `forma-${randomText(20, "abcdefghijklmnopqrstuvwxyz0123456789")}`,
-    key: randomText(22, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"),
-    via,
-  };
+/** A fresh address, key and signing key pair, made every time the remote starts. */
+export async function newPairing(via: Via): Promise<StagePairing> {
+  const id = `forma-${randomText(20, "abcdefghijklmnopqrstuvwxyz0123456789")}`;
+  const key = randomText(22, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+  if (via === "tab") return { id, key, via, pub: "", sign: null };
+  // The private key cannot be exported; it lives and dies with this page.
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const pub = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+  return { id, key, via, pub, sign: pair.privateKey };
 }
 
 /** The address the QR code holds. */
 export function pairingLink(p: Pairing): string {
   const q = new URLSearchParams({ remote: p.id, key: p.key });
   if (p.via === "tab") q.set("via", "tab");
+  else q.set("pub", p.pub);
   return `${location.origin}${location.pathname}#${q.toString()}`;
 }
 
@@ -61,7 +75,9 @@ export function readPairing(): Pairing | null {
   const id = q.get("remote");
   const key = q.get("key");
   if (!id || !key || !ID.test(id) || !KEY.test(key)) return null;
-  return { id, key, via: q.get("via") === "tab" ? "tab" : "net" };
+  if (q.get("via") === "tab") return { id, key, via: "tab", pub: "" };
+  const pub = q.get("pub");
+  return pub && PUB.test(pub) ? { id, key, via: "net", pub } : null;
 }
 
 /** Same length, same characters, in time that does not depend on where they differ. */
@@ -96,7 +112,7 @@ export interface RemoteHandlers {
 }
 
 /** Listen on the stage. Returns a function that stops listening and drops every remote. */
-export async function listen(p: Pairing, h: StageHandlers): Promise<() => void> {
+export async function listen(p: StagePairing, h: StageHandlers): Promise<() => void> {
   return p.via === "tab" ? listenTab(p, h) : listenNet(p, h);
 }
 
@@ -125,8 +141,8 @@ const LOST = 7000;
 
 const secure = () => typeof window !== "undefined" && window.isSecureContext && !!crypto?.subtle;
 
-async function listenNet(p: Pairing, h: StageHandlers): Promise<() => void> {
-  if (!secure()) throw new Error("The remote needs a secure page (https).");
+async function listenNet(p: StagePairing, h: StageHandlers): Promise<() => void> {
+  if (!secure() || !p.sign) throw new Error("The remote needs a secure page (https).");
   interface Line {
     ch: Channel;
     seen: number;
@@ -145,7 +161,7 @@ async function listenNet(p: Pairing, h: StageHandlers): Promise<() => void> {
     link?.dropDirect(id);
     if (tell) h.onClose(line.ch);
   };
-  link = await Link.open(secretOf(p), "stage", {
+  link = await Link.open(secretOf(p), { sign: p.sign }, {
     message: (e) => {
       const l = link;
       if (!l) return;
@@ -238,14 +254,20 @@ async function connectNet(p: Pairing, h: RemoteHandlers): Promise<() => void> {
     const c: Carrier = stage && link.isDirect(stage) ? "direct" : link.brokersUp > 0 ? "relay" : "none";
     if (c !== carrier) h.onCarrier((carrier = c));
   };
-  const link: Link = await Link.open(secretOf(p), "remote", {
+  let verifyKey: CryptoKey;
+  try {
+    verifyKey = await crypto.subtle.importKey("raw", fromBase64Url(p.pub) as BufferSource, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  } catch {
+    h.onError("This code is damaged. Scan the code on the big screen again.");
+    return () => {};
+  }
+  const link: Link = await Link.open(secretOf(p), { verify: verifyKey }, {
     message: (e) => {
       if (closed || e.r !== link.id) return;
       if (e.t === "welcome") {
-        if (stage !== e.i) {
-          if (stage) link.dropDirect(stage);
-          stage = e.i;
-        }
+        // Hold on to the first stage that answers; its id does not change while its remote runs.
+        if (stage && stage !== e.i) return;
+        stage = e.i;
         lastPong = Date.now();
         lostAt = 0;
         clearTimeout(slow);

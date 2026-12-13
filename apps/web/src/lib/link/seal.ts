@@ -42,6 +42,34 @@ export async function seal(keys: Keys, dir: Direction, plain: Uint8Array): Promi
   return out;
 }
 
+// Every phone holds the shared key, so the stage also signs what it says, with a
+// private key only it holds; its public half travels in the QR code. A phone that
+// scanned the code can steer the stage, but cannot pose as it to another phone.
+
+const ECDSA = { name: "ECDSA", hash: "SHA-256" } as const;
+/** A P-256 signature from WebCrypto: r and s, 32 bytes each. */
+const SIG = 64;
+
+/** The sealed frame followed by its signature. */
+export async function sign(key: CryptoKey, sealed: Uint8Array): Promise<Uint8Array> {
+  const sig = new Uint8Array(await crypto.subtle.sign(ECDSA, key, sealed as BufferSource));
+  const out = new Uint8Array(sealed.length + sig.length);
+  out.set(sealed, 0);
+  out.set(sig, sealed.length);
+  return out;
+}
+
+/** The sealed frame, or null when the stage did not sign it. */
+export async function verify(key: CryptoKey, bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (bytes.length < SIG + 12 + 16) return null;
+  const sealed = bytes.subarray(0, bytes.length - SIG);
+  try {
+    return (await crypto.subtle.verify(ECDSA, key, bytes.subarray(bytes.length - SIG) as BufferSource, sealed as BufferSource)) ? sealed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Null for anything that was not sealed with this key for this direction. */
 export async function open(keys: Keys, dir: Direction, bytes: Uint8Array): Promise<Uint8Array | null> {
   if (bytes.length < 12 + 16) return null;

@@ -118,7 +118,7 @@ There is no server of Forma's own and nothing is stored. The phone and the big s
 Nothing that arrives from outside.
 
 - **Scenes** from links, storage and other people are rebuilt field by field with type and range checks. A link is refused if it is larger than 512 KB after inflation, and inflation stops at that size.
-- **Remote commands.** The code on the big screen holds a random address and a one-time 128-bit key. Only a device with the key can seal or open a message on the link; the screen still drops any remote whose first message is not that key, and after that obeys only a fixed list of commands (turn, zoom, view, a known dimension or shape setting, step, hide, stage, play), with every number clamped. A remote can never send a scene. A new code is made each time the remote starts.
+- **Remote commands.** The code on the big screen holds a random address, a one-time 128-bit key and the public half of a signing key made for that code. Only a device with the key can seal or open a message on the link, and the big screen signs everything it says with a private key that never leaves it, so a device that scanned the code can steer the screen but cannot pose as the screen to another phone. The screen still drops any remote whose first message is not that key, and after that obeys only a fixed list of commands (turn, zoom, view, a known dimension or shape setting, step, hide, stage, play), with every number clamped. A remote can never send a scene. A new code is made each time the remote starts.
 
 ## Keyboard
 

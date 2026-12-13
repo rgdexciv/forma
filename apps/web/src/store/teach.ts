@@ -3,7 +3,7 @@
 // it is the same kind of shape, so the class sees what changed.
 
 import gsap from "gsap";
-import { listen, newPairing, pairingLink, readCommand, sameKey, type Channel, type Command, type Dim, type StageState, type Via } from "@/lib/remote";
+import { listen, newPairing, pairingLink, readCommand, sameKey, type Channel, type Command, type Dim, type StagePairing, type StageState, type Via } from "@/lib/remote";
 import { reducedMotion } from "@/lib/format";
 import type { ShapeJson } from "@/wasm/forma";
 import { canvas, emit } from "./bus";
@@ -276,8 +276,17 @@ export const remote = {
     // Claimed before the first await, so a stop that comes while starting is not lost.
     const mine: Session = { stop: () => {}, unsubscribe: () => {}, cancelled: false };
     session = mine;
-    const pairing = newPairing(via);
-    status({ status: "starting", link: pairingLink(pairing), devices: 0, error: null });
+    status({ status: "starting", link: null, devices: 0, error: null });
+    let pairing: StagePairing;
+    try {
+      pairing = await newPairing(via);
+    } catch {
+      if (session === mine) session = null;
+      if (!mine.cancelled) status({ status: "error", error: "The remote could not start in this browser." });
+      return;
+    }
+    if (mine.cancelled) return;
+    status({ link: pairingLink(pairing) });
     const trusted = new Set<Channel>();
     let last = "";
     let timer: ReturnType<typeof setTimeout> | undefined;

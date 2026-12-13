@@ -12,10 +12,13 @@
 //
 // A message for one end carries that end's link id (`r`). Link ids are new every time a link
 // opens, so frames recorded from an earlier link are addressed to nobody.
+//
+// The stage signs every frame it sends and phones drop any frame it did not sign
+// (see seal.ts), so only the stage can speak as the stage.
 
 import { concat, fromUtf8, randomId, utf8 } from "./bytes";
 import { Mqtt } from "./mqtt";
-import { type Direction, type Keys, deriveKeys, open, seal } from "./seal";
+import { type Direction, type Keys, deriveKeys, open, seal, sign, verify } from "./seal";
 
 export const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
 const ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
@@ -58,6 +61,9 @@ interface Direct {
   dc: RTCDataChannel | null;
 }
 
+/** The stage's signing key, or the public key a phone checks the stage's frames with. */
+export type Signing = { sign: CryptoKey } | { verify: CryptoKey };
+
 export class Link {
   /** This end's id; a new one for every link, so replays of older links never match. */
   readonly id = randomId(9);
@@ -82,14 +88,16 @@ export class Link {
   private constructor(
     private keys: Keys,
     role: Role,
+    private signing: Signing,
     private h: LinkHandlers,
   ) {
     this.out = role === "stage" ? "s" : "r";
     this.in = role === "stage" ? "r" : "s";
   }
 
-  static async open(secret: Uint8Array, role: Role, h: LinkHandlers): Promise<Link> {
-    const link = new Link(await deriveKeys(secret), role, h);
+  /** The stage opens with its signing key; a phone with the stage's public key. */
+  static async open(secret: Uint8Array, signing: Signing, h: LinkHandlers): Promise<Link> {
+    const link = new Link(await deriveKeys(secret), "sign" in signing ? "stage" : "remote", signing, h);
     const inbound = `${link.keys.topic}/${link.in}`;
     for (const url of BROKERS) {
       const m = new Mqtt(
@@ -153,7 +161,10 @@ export class Link {
         frames.push(concat([head, body.subarray(k * CHUNK, (k + 1) * CHUNK)]));
       }
     }
-    for (const f of frames) this.transmit(to, await seal(this.keys, this.out, f));
+    for (const f of frames) {
+      const sealed = await seal(this.keys, this.out, f);
+      this.transmit(to, "sign" in this.signing ? await sign(this.signing.sign, sealed) : sealed);
+    }
   }
 
   private transmit(to: string | null, bytes: Uint8Array) {
@@ -178,7 +189,9 @@ export class Link {
 
   private async decode(bytes: Uint8Array) {
     if (this.closed) return;
-    const frame = await open(this.keys, this.in, bytes);
+    const sealed = "verify" in this.signing ? await verify(this.signing.verify, bytes) : bytes;
+    if (!sealed) return;
+    const frame = await open(this.keys, this.in, sealed);
     if (!frame || frame.length < 1) return;
     let body: Uint8Array | null;
     if (frame[0] & 2) {
