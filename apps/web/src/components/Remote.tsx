@@ -176,7 +176,9 @@ export default function Remote({ pairing }: { pairing: Pairing }) {
   const at = state?.at ?? -1;
 
   return (
-    <main className="mx-auto min-h-dvh w-full max-w-[34rem] bg-paper px-4 pb-10 pt-4" data-testid="remote">
+    // The page itself never scrolls (the workspace is one fixed canvas), so the remote scrolls inside its own frame.
+    <main className="scroll-y h-dvh w-full bg-paper" data-testid="remote">
+     <div className="mx-auto w-full max-w-[34rem] px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4">
       <header className="mb-3 flex items-center gap-2">
         <I.Mark size={24} />
         <span className="text-[1.15em] font-semibold">Forma remote</span>
@@ -265,6 +267,7 @@ export default function Remote({ pairing }: { pairing: Pairing }) {
           </div>
         </>
       )}
+     </div>
     </main>
   );
 }
