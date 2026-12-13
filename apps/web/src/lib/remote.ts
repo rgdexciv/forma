@@ -155,18 +155,21 @@ async function listenNet(p: StagePairing, h: StageHandlers): Promise<() => void>
     const line = lines.get(id);
     if (!line) return;
     lines.delete(id);
-    link?.dropDirect(id);
+    // Its place is free again for another phone.
+    link?.forget(id);
     if (tell) h.onClose(line.ch);
   };
-  link = await Link.open(secretOf(p), "stage", { sign: p.sign }, {
+  link = await Link.open(secretOf(p), "stage", { sign: p.sign, pub: p.pub }, {
+    // A place for every phone the stage is talking to, and no more.
+    admit: (id) => lines.has(id) || lines.size < MAX_REMOTES,
     message: (e) => {
       const l = link;
       if (!l) return;
       let line = lines.get(e.i);
       if (e.t === "hello") {
         if (!line) {
-          if (lines.size >= MAX_REMOTES) return;
           const id = e.i;
+          if (lines.size >= MAX_REMOTES) return l.forget(id);
           const ch: Channel = {
             send: (m, loose) => l.send(id, "m", m, loose),
             close: () => {
@@ -258,7 +261,7 @@ async function connectNet(p: Pairing, h: RemoteHandlers): Promise<() => void> {
   }
   // This phone's own key: the stage holds it to the key in its first hello.
   const me = await newSigner();
-  const link: Link = await Link.open(secretOf(p), "remote", { sign: me.sign, verify }, {
+  const link: Link = await Link.open(secretOf(p), "remote", { sign: me.sign, pub: me.pub, verify }, {
     message: (e) => {
       if (closed || e.r !== link.id) return;
       if (e.t === "welcome") {

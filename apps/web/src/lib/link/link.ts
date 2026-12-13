@@ -7,8 +7,9 @@
 //
 // Every frame is sealed (seal.ts) before it leaves, so the brokers see only ciphertext,
 // and signed by the device that sent it. The stage's public key is in the QR code; a
-// phone introduces its own in its first hello and is held to it from then on. So only
-// the stage can speak as the stage, and no phone can speak as another.
+// phone introduces its own in its first hello, and its id on the link is a hash of that
+// key, so an id cannot be claimed without the private key behind it. Only the stage can
+// speak as the stage, and no phone can speak as another.
 //
 // Messages carry a sequence number per stream: the receiver drops repeats (the relay
 // delivers each frame twice, once per broker), holds early arrivals until the gap fills,
@@ -17,9 +18,9 @@
 // A message for one end carries that end's link id (`r`). Link ids are new every time a
 // link opens, so frames recorded from an earlier link are addressed to nobody.
 
-import { concat, fromUtf8, randomId, utf8 } from "./bytes";
+import { concat, fromUtf8, utf8 } from "./bytes";
 import { Mqtt } from "./mqtt";
-import { type Direction, type Keys, deriveKeys, importVerifier, open, seal, sign, unsigned, verify } from "./seal";
+import { type Direction, type Keys, deriveKeys, fingerprint, importVerifier, open, seal, sign, unsigned, verify } from "./seal";
 
 export const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
 const ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
@@ -27,14 +28,13 @@ const ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun
 const CHUNK = 48 * 1024;
 const MAX_MESSAGE = 1024 * 1024;
 const GAP_WAIT = 1500;
-/** Phones a stage will learn the key of. */
-const MAX_PEERS = 32;
 
 export type Role = "stage" | "remote";
 
-/** This device's signing key; on a phone, also the stage's public key from the QR code. */
+/** This device's key pair; on a phone, also the stage's public key from the QR code. */
 export interface Signing {
   sign: CryptoKey;
+  pub: string;
   verify?: CryptoKey;
 }
 
@@ -52,6 +52,11 @@ export interface Envelope {
 }
 
 export interface LinkHandlers {
+  /**
+   * On the stage: a phone not seen before has proved its key. True to let it in; the
+   * stage then keeps its key until `forget`.
+   */
+  admit?(sender: string): boolean;
   message(e: Envelope): void;
   /** Messages from this sender were lost for good. */
   gap(sender: string): void;
@@ -71,9 +76,7 @@ interface Direct {
 }
 
 export class Link {
-  /** This end's id; a new one for every link, so replays of older links never match. */
-  readonly id = randomId(9);
-  private idBytes = utf8.encode(this.id);
+  private idBytes: Uint8Array;
   private out: Direction;
   private in: Direction;
   private brokers: Mqtt[] = [];
@@ -98,14 +101,17 @@ export class Link {
     private keys: Keys,
     private role: Role,
     private signing: Signing,
+    /** This end's id: the fingerprint of its key, new with every key pair. */
+    readonly id: string,
     private h: LinkHandlers,
   ) {
+    this.idBytes = utf8.encode(id);
     this.out = role === "stage" ? "s" : "r";
     this.in = role === "stage" ? "r" : "s";
   }
 
   static async open(secret: Uint8Array, role: Role, signing: Signing, h: LinkHandlers): Promise<Link> {
-    const link = new Link(await deriveKeys(secret), role, signing, h);
+    const link = new Link(await deriveKeys(secret), role, signing, await fingerprint(signing.pub), h);
     const inbound = `${link.keys.topic}/${link.in}`;
     for (const url of BROKERS) {
       const m = new Mqtt(
@@ -215,12 +221,17 @@ export class Link {
       if (known) {
         if (!(await verify(known, signed.sealed, signed.sig))) return;
       } else {
-        // A phone's first frame: a hello carrying its public key, signed with that key.
-        if (flags & 2 || this.peers.size >= MAX_PEERS) return;
+        // A phone's first frame: a hello carrying its public key, signed with that key,
+        // from the id that key hashes to.
+        if (flags & 2) return;
         const hello = parse(rest);
         if (!hello || hello.t !== "hello") return;
-        const key = await importVerifier((hello.d as { pub?: unknown } | undefined)?.pub);
-        if (!key || !(await verify(key, signed.sealed, signed.sig))) return;
+        const pub = (hello.d as { pub?: unknown } | undefined)?.pub;
+        const key = await importVerifier(pub);
+        if (!key || (await fingerprint(pub as string)) !== sender) return;
+        if (!(await verify(key, signed.sealed, signed.sig))) return;
+        // The stage decides who gets a place, and gives it back with `forget`.
+        if (this.closed || !this.h.admit?.(sender)) return;
         this.peers.set(sender, key);
       }
     }
@@ -390,6 +401,19 @@ export class Link {
     dc.onmessage = (e) => {
       if (e.data instanceof ArrayBuffer) this.receive(new Uint8Array(e.data));
     };
+  }
+
+  /** Let go of everything kept for one end: its key, its place in the streams, its direct channel. */
+  forget(peer: string) {
+    this.peers.delete(peer);
+    this.lastU.delete(peer);
+    for (const key of [`${peer}>`, `${peer}*`]) {
+      const s = this.streams.get(key);
+      if (s?.timer) clearTimeout(s.timer);
+      this.streams.delete(key);
+    }
+    for (const key of this.parts.keys()) if (key.startsWith(`${peer}:`)) this.parts.delete(key);
+    this.dropDirect(peer);
   }
 
   dropDirect(peer: string) {

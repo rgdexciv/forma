@@ -66,6 +66,15 @@ export async function newSigner(): Promise<Signer> {
   return { sign: pair.privateKey, pub: toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))) };
 }
 
+/**
+ * A device's name on the link: a short hash of its public key. An id cannot be claimed
+ * without the private key that goes with it, so nobody can take another device's.
+ */
+export async function fingerprint(pub: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", fromBase64Url(pub) as BufferSource);
+  return toBase64Url(new Uint8Array(hash).subarray(0, 12));
+}
+
 /** The key that checks a device's signatures, or null when `pub` is not a public key. */
 export async function importVerifier(pub: unknown): Promise<CryptoKey | null> {
   if (typeof pub !== "string" || !PUB.test(pub)) return null;
