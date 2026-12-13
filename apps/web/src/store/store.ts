@@ -13,6 +13,11 @@ import { deleteWorkspace, lastWorkspaceId, listWorkspaces, loadWorkspace, saveWo
 import { DEFAULT_SHAPE, emptySolid, newScene, normalizeScene, TRUSS_PRESETS, uid, type Equation, type MeasureId, type Mode, type Scene, type SolidScene } from "./scene";
 import { clearLink, decodeScene, forkScene, readLink } from "./share";
 
+// Animations keep to the clock. By default the animation ticker plays in slow motion after a
+// slow frame; on a weak computer that draws a few frames a second, a one-second glide then
+// takes ten. Here a glide always ends on time, even if it has to skip to get there.
+gsap.ticker.lagSmoothing(0);
+
 export type Tool = "select" | "sketch" | "rect" | "circle" | "ngon" | "pull" | "measure" | "angle" | "orbit" | "node" | "member" | "support" | "load" | "erase";
 
 /** Tools that draw a new outline on the table. */
