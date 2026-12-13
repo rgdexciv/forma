@@ -37,6 +37,13 @@ function packet(type: number, flags: number, body: Uint8Array): Uint8Array {
 
 export type MqttState = "connecting" | "up" | "down";
 
+/** A broker to connect to. Some public brokers ask every client for the same open name and password. */
+export interface Broker {
+  url: string;
+  user?: string;
+  pass?: string;
+}
+
 export class Mqtt {
   private ws: WebSocket | null = null;
   private topics = new Set<string>();
@@ -50,7 +57,7 @@ export class Mqtt {
   state: MqttState = "connecting";
 
   constructor(
-    readonly url: string,
+    private broker: Broker,
     private onMessage: (topic: string, payload: Uint8Array) => void,
     private onState: (s: MqttState) => void = () => {},
   ) {
@@ -62,7 +69,7 @@ export class Mqtt {
     this.setState("connecting");
     let ws: WebSocket;
     try {
-      ws = new WebSocket(this.url, ["mqtt"]);
+      ws = new WebSocket(this.broker.url, ["mqtt"]);
     } catch {
       this.scheduleRetry();
       return;
@@ -71,8 +78,11 @@ export class Mqtt {
     this.ws = ws;
     this.buf = new Uint8Array(0);
     ws.onopen = () => {
-      // Clean session; a fresh client id every time.
-      const body = concat([str("MQTT"), Uint8Array.of(4, 0x02, KEEPALIVE >> 8, KEEPALIVE & 255), str(`forma-${randomId(9)}`)]);
+      // Clean session; a fresh client id every time; a name and password where the broker asks for them.
+      const { user, pass } = this.broker;
+      const flags = 0x02 | (user !== undefined ? 0x80 : 0) | (pass !== undefined ? 0x40 : 0);
+      const who = [str(`forma-${randomId(9)}`), ...(user !== undefined ? [str(user)] : []), ...(pass !== undefined ? [str(pass)] : [])];
+      const body = concat([str("MQTT"), Uint8Array.of(4, flags, KEEPALIVE >> 8, KEEPALIVE & 255), ...who]);
       ws.send(packet(CONNECT, 0, body) as unknown as ArrayBuffer);
     };
     ws.onmessage = (e) => {

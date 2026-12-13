@@ -3,7 +3,8 @@
 //
 // Carriers, best first:
 //   direct  a WebRTC data channel, one per phone, when the two networks allow it
-//   relay   two public MQTT brokers at once; either can go down without dropping the link
+//   relay   three public MQTT brokers at once; any of them can go down without dropping the link,
+//           and one listens on port 443, which networks that block the others still let through
 //
 // Every frame is sealed (seal.ts) before it leaves, so the brokers see only ciphertext,
 // and signed by the device that sent it. The stage's public key is in the QR code; a
@@ -17,17 +18,22 @@
 // recorded from an earlier admission carry an older token and are dropped.
 //
 // Messages carry a sequence number per stream: the receiver drops repeats (the relay
-// delivers each frame twice, once per broker), holds early arrivals until the gap fills,
+// delivers each frame once per broker), holds early arrivals until the gap fills,
 // and reports a gap it cannot fill.
 //
 // A message for one end carries that end's link id (`r`). Link ids are new every time a
 // link opens, so frames recorded from an earlier link are addressed to nobody.
 
 import { concat, fromUtf8, randomId, utf8 } from "./bytes";
-import { Mqtt } from "./mqtt";
+import { type Broker, Mqtt } from "./mqtt";
 import { type Direction, type Keys, deriveKeys, fingerprint, importVerifier, open, seal, sign, unsigned, verify } from "./seal";
 
-export const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+export const BROKERS: Broker[] = [
+  { url: "wss://broker.emqx.io:8084/mqtt" },
+  { url: "wss://broker.hivemq.com:8884/mqtt" },
+  // On port 443, for networks that only let ordinary web traffic through. Its open sign-in is the same for everyone.
+  { url: "wss://public.cloud.shiftr.io:443", user: "public", pass: "public" },
+];
 const ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
 
 const CHUNK = 48 * 1024;
@@ -139,9 +145,9 @@ export class Link {
   static async open(secret: Uint8Array, role: Role, signing: Signing, h: LinkHandlers): Promise<Link> {
     const link = new Link(await deriveKeys(secret), role, signing, await fingerprint(signing.pub), h);
     const inbound = `${link.keys.topic}/${link.in}`;
-    for (const url of BROKERS) {
+    for (const broker of BROKERS) {
       const m = new Mqtt(
-        url,
+        broker,
         (topic, payload) => {
           if (topic === inbound) link.receive(payload);
         },
