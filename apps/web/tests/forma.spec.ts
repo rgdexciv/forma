@@ -948,6 +948,33 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   expect(await state<boolean>(page, "s.ui.stage")).toBe(false);
 });
 
+test("on a phone, a bar under the thumb reaches the model, the library, the lesson and the big screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await tid(page, "start-box").click();
+  await expect(tid(page, "m-volume")).toHaveText("60.00");
+  // The view controls a wide screen keeps by the cube ride on the model's sheet.
+  await tid(page, "phone-view-bottom").click();
+  await expect.poll(() => page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(Math.PI / 2);
+  // Pressing the section on show folds its sheet away, and the model takes the room.
+  await tid(page, "tab-model").click();
+  await expect(tid(page, "m-volume")).toBeHidden();
+  await tid(page, "tab-lesson").click();
+  await tid(page, "step-add").click();
+  expect(await state<number>(page, "s.scene.lesson.steps.length")).toBe(1);
+  await tid(page, "tab-screen").click();
+  await expect(tid(page, "screen-sheet")).toContainText("Scan the code");
+  // The library stops above the bar, so the bar stays in reach.
+  await tid(page, "tab-library").click();
+  await expect(tid(page, "library")).toBeVisible();
+  const lib = (await tid(page, "library").boundingBox())!;
+  const bar = (await tid(page, "tab-model").boundingBox())!;
+  expect(lib.y + lib.height).toBeLessThanOrEqual(bar.y);
+  await tid(page, "tab-model").click();
+  await expect(tid(page, "library")).toHaveCount(0);
+  await expect(tid(page, "m-volume")).toBeVisible();
+});
+
 // ------------------------------------------------------------ engineer's tools
 
 test("units and precision: notation, places and angles reach the readouts, and persist", async ({ page }) => {

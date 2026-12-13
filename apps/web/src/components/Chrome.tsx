@@ -12,6 +12,7 @@ import * as I from "./icons";
 import { FieldPanel, MatrixPanel, SurfacePanel, TrussPanel } from "./panels/Benches";
 import { ShapesPanel } from "./panels/ShapesPanel";
 import { SolidPanel } from "./panels/SolidPanel";
+import { LessonSheet, PhoneView, ScreenSheet, usePhone } from "./Phone";
 import { PresentingChip } from "./Presenting";
 import { GridMenu, NumbersMenu } from "./Settings";
 import { BENCHES, hintFor, layerBlocked, TOOLSET, type Item } from "./toolset";
@@ -179,13 +180,13 @@ export function TopBar() {
           <Redo2 size={18} strokeWidth={1.75} />
         </IconButton>
         <Divider className="max-md:hidden" />
-        <IconButton tip="below" label="Shape library" hint="Every named shape, with exact measures." shortcut="L" pressed={library} data-testid="library-open" onClick={() => actions.setUI({ library: !library, atlas: false, teach: false })}>
+        <IconButton className="max-md:!hidden" tip="below" label="Shape library" hint="Every named shape, with exact measures." shortcut="L" pressed={library} data-testid="library-open" onClick={() => actions.setUI({ library: !library, atlas: false, teach: false })}>
           <ShapesIcon size={18} strokeWidth={1.75} />
         </IconButton>
         <IconButton tip="below" label="Math Atlas" hint="40 formulas, each with a model." shortcut="A" pressed={atlas} data-testid="atlas-open" onClick={() => actions.setUI({ atlas: !atlas, teach: false, library: false })}>
           <BookOpen size={18} strokeWidth={1.75} />
         </IconButton>
-        <IconButton tip="below" label="Teach" hint="Clean stage, lesson steps, and presenting from a phone." shortcut="T" pressed={teach} data-testid="teach-open" onClick={() => actions.setUI({ teach: !teach, atlas: false, library: false })}>
+        <IconButton className="max-md:!hidden" tip="below" label="Teach" hint="Clean stage, lesson steps, and presenting from a phone." shortcut="T" pressed={teach} data-testid="teach-open" onClick={() => actions.setUI({ teach: !teach, atlas: false, library: false })}>
           <Presentation size={18} strokeWidth={1.75} />
         </IconButton>
         <ExportMenu />
@@ -315,21 +316,29 @@ export function Inspector() {
   const stage = useStore((s) => s.ui.stage);
   // Every reading in the panels follows the number style: a change redraws them.
   useStore((s) => s.ui.prefs.numbers);
+  // On a phone this is the sheet above the tab bar: it holds whichever section the bar picked, and folds away.
+  const phone = usePhone();
+  const tab = useStore((s) => s.ui.phoneTab);
+  const sheet = useStore((s) => s.ui.sheet);
   const bench = BENCHES.find((b) => b.value === mode)!;
+  const section = phone && ready ? tab : "model";
   return (
     <aside
-      className={`panel arrive pointer-events-auto absolute right-3 top-[4.75rem] z-20 flex max-h-[calc(100dvh-5.5rem)] w-[var(--inspector)] flex-col overflow-hidden max-md:bottom-3 max-md:left-3 max-md:top-auto max-md:max-h-[44dvh] max-md:w-auto ${stage ? "hidden" : open ? "" : "md:hidden"}`}
-      aria-label={`${bench.label} inspector`}
+      className={`panel arrive pointer-events-auto absolute right-3 top-[4.75rem] z-20 flex max-h-[calc(100dvh-5.5rem)] w-[var(--inspector)] flex-col overflow-hidden max-md:bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.1rem)] max-md:left-2 max-md:right-2 max-md:top-auto max-md:max-h-[42dvh] max-md:w-auto ${stage ? "hidden" : `${open ? "" : "md:hidden"} ${sheet ? "" : "max-md:hidden"}`}`}
+      aria-label={section === "lesson" ? "Lesson" : section === "screen" ? "Big screen" : `${bench.label} inspector`}
       data-inspector
       style={stagger(4, "14px", "0px")}
     >
+      {phone && section === "model" && <PhoneView />}
       <div className="scroll-y min-h-0 flex-1">
-        {ready && mode === "solid" && <SolidPanel />}
-        {ready && mode === "surface" && <SurfacePanel />}
-        {ready && mode === "field" && <FieldPanel />}
-        {ready && mode === "matrix" && <MatrixPanel />}
-        {ready && mode === "truss" && <TrussPanel />}
-        {ready && mode === "shapes" && <ShapesPanel />}
+        {section === "lesson" && <LessonSheet />}
+        {section === "screen" && <ScreenSheet />}
+        {section === "model" && ready && mode === "solid" && <SolidPanel />}
+        {section === "model" && ready && mode === "surface" && <SurfacePanel />}
+        {section === "model" && ready && mode === "field" && <FieldPanel />}
+        {section === "model" && ready && mode === "matrix" && <MatrixPanel />}
+        {section === "model" && ready && mode === "truss" && <TrussPanel />}
+        {section === "model" && ready && mode === "shapes" && <ShapesPanel />}
         {!ready && <p className="px-4 py-5 text-ink-2">Starting the geometry engine…</p>}
       </div>
     </aside>
@@ -496,7 +505,7 @@ export function Timeline() {
   if (!show) return null;
   return (
     <div
-      className="panel enter pointer-events-auto absolute bottom-3 z-20 flex w-[min(27rem,calc(100vw-1.5rem))] -translate-x-1/2 items-center gap-2 p-1.5 pr-3 max-[1500px]:bottom-[4.4rem] max-md:!left-1/2 max-md:bottom-[calc(44dvh+1.5rem)]"
+      className="panel enter pointer-events-auto absolute bottom-3 z-20 flex w-[min(27rem,calc(100vw-1.5rem))] -translate-x-1/2 items-center gap-2 p-1.5 pr-3 max-[1500px]:bottom-[4.4rem] max-md:!left-1/2 max-md:bottom-[calc(var(--sheet,45dvh)+0.5rem)]"
       style={{ left: inspector ? "calc((100% - var(--inspector) - 0.75rem) / 2)" : "50%" }}
       role="group"
       aria-label="Time"

@@ -9,8 +9,8 @@ import { presenter } from "@/store/present";
 import { useStore, type PresentStatus } from "@/store/store";
 import { useDismiss } from "./ui";
 
-/** Take the pairing out of the address, so a reload does not start presenting again. */
-function leave() {
+/** Stop presenting, and take the pairing out of the address so a reload does not start again. */
+export function leave() {
   presenter.stop();
   history.replaceState(null, "", location.pathname + location.search);
 }
@@ -25,7 +25,7 @@ const WORD: Record<PresentStatus["status"], string> = {
   error: "Not connected",
 };
 
-function about(p: PresentStatus): { head: string; body: string } {
+export function about(p: PresentStatus): { head: string; body: string } {
   const link = p.carrier === "direct" ? "Direct link, end-to-end encrypted." : p.carrier === "relay" ? "Relayed, end-to-end encrypted." : "";
   switch (p.status) {
     case "live":

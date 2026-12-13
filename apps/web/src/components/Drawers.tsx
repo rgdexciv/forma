@@ -22,7 +22,8 @@ export function Drawer({ title, onClose, children, testId, wide }: { title: stri
       role="dialog"
       aria-label={title}
       data-testid={testId}
-      className={`panel panel-solid enter-right pointer-events-auto absolute bottom-3 right-3 top-[4.75rem] z-40 flex flex-col overflow-hidden ${wide ? "w-[min(54rem,calc(100vw-1.5rem))]" : "w-[min(var(--inspector),calc(100vw-1.5rem))]"}`}
+      // On a phone a drawer fills the screen down to the tab bar.
+      className={`panel panel-solid enter-right pointer-events-auto absolute bottom-3 right-3 top-[4.75rem] z-40 flex flex-col overflow-hidden max-md:bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.1rem)] max-md:left-2 max-md:right-2 max-md:top-2 max-md:!w-auto ${wide ? "w-[min(54rem,calc(100vw-1.5rem))]" : "w-[min(var(--inspector),calc(100vw-1.5rem))]"}`}
     >
       <div className="flex items-center justify-between py-2.5 pl-5 pr-2.5">
         <h2 className="text-[1.45em] font-semibold tracking-[-0.015em]">{title}</h2>

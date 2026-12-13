@@ -102,7 +102,7 @@ On Windows the Rust steps run inside WSL; `scripts/wsl-cargo.sh` and `scripts/ws
 
 ```bash
 cargo test -p forma-core           # geometry, parser, solver, eigen, fields, truss, atlas
-cd apps/web && npm run test:e2e    # 32 browser tests against the running app
+cd apps/web && npm run test:e2e    # 33 browser tests against the running app
 ```
 
 The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change). They include the two acceptance scenarios:

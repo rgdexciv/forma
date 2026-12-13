@@ -86,6 +86,37 @@ function PhoneRemote() {
   );
 }
 
+/** The ladder of steps: moving along it, each step, and adding the model as a new one. */
+export function LessonSteps() {
+  const steps = useStore((s) => s.scene.lesson.steps.length);
+  const at = useStore((s) => s.scene.lesson.at);
+  return (
+    <>
+      {steps > 0 && (
+        <div className="mb-2 flex gap-1.5">
+          <button type="button" className="btn flex-1" disabled={at <= 0} data-testid="step-prev" onClick={() => lesson.prev()}>
+            <ChevronLeft size={16} strokeWidth={2} />
+            Previous
+          </button>
+          <button type="button" className="btn btn-primary flex-1" disabled={at >= steps - 1} data-testid="step-next" onClick={() => lesson.next()}>
+            Next
+            <ChevronRight size={16} strokeWidth={2} />
+          </button>
+        </div>
+      )}
+      <ol data-testid="steps">
+        {Array.from({ length: steps }, (_, i) => (
+          <StepRow key={i} i={i} />
+        ))}
+      </ol>
+      <button type="button" className="btn w-full" data-testid="step-add" onClick={() => lesson.add()}>
+        Add the model as it is now as a step
+      </button>
+      {steps === 0 && <p className="mt-1.5 text-ink-2 [text-wrap:pretty]">Build the lesson as a ladder: set up the model, add it as a step, change it, add again. In class, Next glides the model from one step to the next.</p>}
+    </>
+  );
+}
+
 export function TeachDrawer() {
   const present = useStore((s) => s.ui.present);
   const hide = useStore((s) => s.ui.hideAnswers);
@@ -105,27 +136,7 @@ export function TeachDrawer() {
         </Section>
 
         <Section title={steps ? `Lesson: step ${Math.max(at + 1, 0)} of ${steps}` : "Lesson"}>
-          {steps > 0 && (
-            <div className="mb-2 flex gap-1.5">
-              <button type="button" className="btn flex-1" disabled={at <= 0} data-testid="step-prev" onClick={() => lesson.prev()}>
-                <ChevronLeft size={16} strokeWidth={2} />
-                Previous
-              </button>
-              <button type="button" className="btn btn-primary flex-1" disabled={at >= steps - 1} data-testid="step-next" onClick={() => lesson.next()}>
-                Next
-                <ChevronRight size={16} strokeWidth={2} />
-              </button>
-            </div>
-          )}
-          <ol data-testid="steps">
-            {Array.from({ length: steps }, (_, i) => (
-              <StepRow key={i} i={i} />
-            ))}
-          </ol>
-          <button type="button" className="btn w-full" data-testid="step-add" onClick={() => lesson.add()}>
-            Add the model as it is now as a step
-          </button>
-          {steps === 0 && <p className="mt-1.5 text-ink-2 [text-wrap:pretty]">Build the lesson as a ladder: set up the model, add it as a step, change it, add again. In class, Next glides the model from one step to the next.</p>}
+          <LessonSteps />
         </Section>
 
         <Section title="Present from a phone">

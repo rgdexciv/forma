@@ -22,6 +22,7 @@ import { presenter, screen } from "@/store/present";
 import { lesson } from "@/store/teach";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
+import { PhoneTabs } from "./Phone";
 import { PresentingChoice } from "./Presenting";
 import { layerReady, layersFor, toolsFor } from "./toolset";
 
@@ -82,8 +83,12 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
           // On a phone the header and the tool strip stack at the top.
           const dock = document.querySelector<HTMLElement>('aside[aria-label="Tools"]');
           const top = sheet ? (dock?.getBoundingClientRect().bottom ?? 120) : 64;
+          // On a phone the sheet covers the bottom; folded away, only the tab bar does.
+          const bar = document.querySelector<HTMLElement>("[data-tabbar]")?.getBoundingClientRect();
+          const bottom = !sheet ? 0 : r.height > 0 ? window.innerHeight - r.top : bar && bar.height > 0 ? window.innerHeight - bar.top : 0;
+          document.documentElement.style.setProperty("--sheet", `${Math.round(bottom)}px`);
           // A hidden panel measures zero: the whole width is open.
-          st.setInsets(sheet || r.width === 0 ? 0 : window.innerWidth - r.left, sheet ? window.innerHeight - r.top : 0, top);
+          st.setInsets(sheet || r.width === 0 ? 0 : window.innerWidth - r.left, bottom, top);
         };
         if (panel) {
           insets = new ResizeObserver(measure);
@@ -231,6 +236,7 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
       {!stage && <ViewControls />}
       {!stage && <Timeline />}
       {!stage && <Status />}
+      {!stage && <PhoneTabs />}
       {ready && stage && <StageCaption />}
       {ready && atlas && <AtlasDrawer />}
       {ready && teach && <TeachDrawer />}

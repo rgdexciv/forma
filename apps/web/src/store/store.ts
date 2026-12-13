@@ -164,6 +164,9 @@ export interface UI {
   shapePlaying: boolean;
   /** Clean stage: only the model and its caption, for the big screen. */
   stage: boolean;
+  /** On a phone: what the sheet above the tab bar holds, and whether it is unfolded. */
+  phoneTab: "model" | "lesson" | "screen";
+  sheet: boolean;
   remote: RemoteStatus;
   presenting: PresentStatus;
   prefs: Prefs;
@@ -236,6 +239,8 @@ const initialUI: UI = {
   hyper: [0.45, 0.25, 0.15],
   shapePlaying: false,
   stage: false,
+  phoneTab: "model",
+  sheet: true,
   remote: { status: "off", link: null, devices: 0, error: null },
   presenting: { status: "off", carrier: "none", error: null, offer: null },
   prefs: DEFAULT_PREFS,
