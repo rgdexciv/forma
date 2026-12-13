@@ -119,7 +119,8 @@ export async function connect(p: Pairing, h: RemoteHandlers): Promise<() => void
 }
 
 // Over the network. A phone says hello to whoever holds the key until the stage
-// welcomes it and sends the first state; then it pings, and says hello again if
+// welcomes it with a token and sends the first state; the stage counts a phone as
+// there only once it has answered with that token. Then the phone pings, and says hello again if
 // the stage goes quiet (a phone that slept, a relay that blinked). The stage drops
 // a phone it has not heard from for a while. Once a phone is in and has its state,
 // the stage offers it a direct channel, a few times; the relay carries everything
@@ -160,34 +161,31 @@ async function listenNet(p: StagePairing, h: StageHandlers): Promise<() => void>
     if (tell) h.onClose(line.ch);
   };
   link = await Link.open(secretOf(p), "stage", { sign: p.sign, pub: p.pub }, {
-    // A place for every phone the stage is talking to, and no more.
-    admit: (id) => lines.has(id) || lines.size < MAX_REMOTES,
     message: (e) => {
       const l = link;
       if (!l) return;
       let line = lines.get(e.i);
       if (e.t === "hello") {
-        if (!line) {
-          const id = e.i;
-          if (lines.size >= MAX_REMOTES) return l.forget(id);
-          const ch: Channel = {
-            send: (m, loose) => l.send(id, "m", m, loose),
-            close: () => {
-              l.send(id, "bye");
-              drop(id, false);
-            },
-          };
-          line = { ch, seen: Date.now(), tries: 0, next: Infinity };
-          lines.set(id, line);
-          l.send(id, "welcome");
-          h.onOpen(ch);
-        } else {
-          line.seen = Date.now();
-          l.send(e.i, "welcome");
-        }
-        return;
+        // Not a place yet: the phone must answer with the token first.
+        if (line) line.seen = Date.now();
+        return l.send(e.i, "welcome", { s: l.token(e.i) });
       }
-      if (!line || e.r !== l.id) return;
+      if (e.r !== l.id) return;
+      if (!line) {
+        // Its first word with the token: the phone is really there, and gets a place if one is free.
+        const id = e.i;
+        if (e.t === "bye" || lines.size >= MAX_REMOTES) return l.forget(id);
+        const ch: Channel = {
+          send: (m, loose) => l.send(id, "m", m, loose),
+          close: () => {
+            l.send(id, "bye");
+            drop(id, false);
+          },
+        };
+        line = { ch, seen: Date.now(), tries: 0, next: Infinity };
+        lines.set(id, line);
+        h.onOpen(ch);
+      }
       line.seen = Date.now();
       // Its first word (the key) has been answered with the state: time to try a direct channel.
       if (e.t === "m" && line.next === Infinity) line.next = Date.now() + 1000;
@@ -267,6 +265,10 @@ async function connectNet(p: Pairing, h: RemoteHandlers): Promise<() => void> {
       if (e.t === "welcome") {
         // Hold on to the first stage that answers; its id does not change while its remote runs.
         if (stage && stage !== e.i) return;
+        const token = (e.d as { s?: unknown } | undefined)?.s;
+        if (typeof token !== "string") return;
+        // Sent back with everything from here on: it proves these are not old recordings.
+        link.session = token;
         stage = e.i;
         lastPong = Date.now();
         lostAt = 0;

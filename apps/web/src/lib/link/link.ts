@@ -11,6 +11,11 @@
 // key, so an id cannot be claimed without the private key behind it. Only the stage can
 // speak as the stage, and no phone can speak as another.
 //
+// A recording cannot be played back either. The stage answers each hello with a token
+// made for that admission, and every later frame from the phone must carry it inside
+// its signature; a phone is only counted as present once such a frame arrives. Frames
+// recorded from an earlier admission carry an older token and are dropped.
+//
 // Messages carry a sequence number per stream: the receiver drops repeats (the relay
 // delivers each frame twice, once per broker), holds early arrivals until the gap fills,
 // and reports a gap it cannot fill.
@@ -18,7 +23,7 @@
 // A message for one end carries that end's link id (`r`). Link ids are new every time a
 // link opens, so frames recorded from an earlier link are addressed to nobody.
 
-import { concat, fromUtf8, utf8 } from "./bytes";
+import { concat, fromUtf8, randomId, utf8 } from "./bytes";
 import { Mqtt } from "./mqtt";
 import { type Direction, type Keys, deriveKeys, fingerprint, importVerifier, open, seal, sign, unsigned, verify } from "./seal";
 
@@ -28,6 +33,10 @@ const ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun
 const CHUNK = 48 * 1024;
 const MAX_MESSAGE = 1024 * 1024;
 const GAP_WAIT = 1500;
+/** Phones a stage keeps a key for: those it is talking to, and those still proving they are there. */
+const MAX_PEERS = 16;
+/** A phone that said hello has this long to answer with the token (ms). */
+const PROVE_WITHIN = 10000;
 
 export type Role = "stage" | "remote";
 
@@ -49,14 +58,11 @@ export interface Envelope {
   u?: 1;
   /** Recipient link id; absent on a broadcast (a phone saying hello). */
   r?: string;
+  /** From a phone: the token the stage gave it for this admission. */
+  s?: string;
 }
 
 export interface LinkHandlers {
-  /**
-   * On the stage: a phone not seen before has proved its key. True to let it in; the
-   * stage then keeps its key until `forget`.
-   */
-  admit?(sender: string): boolean;
   message(e: Envelope): void;
   /** Messages from this sender were lost for good. */
   gap(sender: string): void;
@@ -75,14 +81,25 @@ interface Direct {
   dc: RTCDataChannel | null;
 }
 
+/** A phone, as the stage knows it. */
+interface Peer {
+  key: CryptoKey;
+  /** Made when the phone was let in; every frame it sends afterwards must carry it. */
+  token: string;
+  /** A frame with the token has arrived: the phone is really there, not a recording of its hello. */
+  proved: boolean;
+  at: number;
+}
+
 export class Link {
   private idBytes: Uint8Array;
   private out: Direction;
   private in: Direction;
   private brokers: Mqtt[] = [];
   private direct = new Map<string, Direct>();
-  /** On the stage: the key each phone introduced itself with. */
-  private peers = new Map<string, CryptoKey>();
+  private peers = new Map<string, Peer>();
+  /** On a phone: the token from the stage's welcome, sent back with everything addressed to it. */
+  session: string | null = null;
   /** Next sequence number per recipient ("*" for broadcasts). */
   private seqs = new Map<string, number>();
   private useq = 0;
@@ -157,6 +174,7 @@ export class Link {
     if (d !== undefined) env.d = d;
     if (unordered) env.u = 1;
     if (to) env.r = to;
+    if (to && this.session) env.s = this.session;
     this.sending = this.sending.then(() => this.encode(env, to)).catch(() => {});
   }
 
@@ -219,20 +237,19 @@ export class Link {
     if (this.role === "stage") {
       const known = this.peers.get(sender);
       if (known) {
-        if (!(await verify(known, signed.sealed, signed.sig))) return;
+        if (!(await verify(known.key, signed.sealed, signed.sig))) return;
       } else {
-        // A phone's first frame: a hello carrying its public key, signed with that key,
-        // from the id that key hashes to.
+        // A phone's first frame: a hello to everyone, carrying its public key, signed
+        // with that key, from the id that key hashes to.
         if (flags & 2) return;
         const hello = parse(rest);
-        if (!hello || hello.t !== "hello") return;
+        if (!hello || hello.t !== "hello" || hello.r !== undefined) return;
         const pub = (hello.d as { pub?: unknown } | undefined)?.pub;
         const key = await importVerifier(pub);
         if (!key || (await fingerprint(pub as string)) !== sender) return;
         if (!(await verify(key, signed.sealed, signed.sig))) return;
-        // The stage decides who gets a place, and gives it back with `forget`.
-        if (this.closed || !this.h.admit?.(sender)) return;
-        this.peers.set(sender, key);
+        if (this.closed || !this.room()) return;
+        this.peers.set(sender, { key, token: randomId(12), proved: false, at: Date.now() });
       }
     }
 
@@ -251,7 +268,32 @@ export class Link {
     if (!env) return;
     // Addressed to another end (or to an earlier link of this end): not ours.
     if (env.r !== undefined && env.r !== this.id) return;
+    if (this.role === "stage" && env.t !== "hello") {
+      // Everything after the hello must carry the token of this admission: a recording does not.
+      const peer = this.peers.get(sender);
+      if (!peer || env.s !== peer.token) return;
+      peer.proved = true;
+    }
     this.order({ ...env, i: sender });
+  }
+
+  /** Make room for one more phone: let go of hellos that were never followed up. False when every place is taken. */
+  private room(): boolean {
+    const now = Date.now();
+    for (const [id, p] of this.peers) if (!p.proved && now - p.at > PROVE_WITHIN) this.forget(id);
+    if (this.peers.size < MAX_PEERS) return true;
+    // Full: the oldest phone that has not proved itself gives way, a proved one never does.
+    for (const [id, p] of this.peers) {
+      if (p.proved) continue;
+      this.forget(id);
+      return true;
+    }
+    return false;
+  }
+
+  /** On the stage: the token to welcome this phone with, or null when it has not been let in. */
+  token(peer: string): string | null {
+    return this.peers.get(peer)?.token ?? null;
   }
 
   private collect(id: string, k: number, total: number, data: Uint8Array): Uint8Array | null {
@@ -451,6 +493,7 @@ function parse(body: Uint8Array): Omit<Envelope, "i"> | null {
   if (typeof env !== "object" || env === null || typeof env.t !== "string" || env.t.length > 16) return null;
   if (!Number.isSafeInteger(env.n) || env.n < 1) return null;
   if (env.r !== undefined && (typeof env.r !== "string" || env.r.length > 32)) return null;
+  if (env.s !== undefined && (typeof env.s !== "string" || env.s.length > 32)) return null;
   return env;
 }
 
