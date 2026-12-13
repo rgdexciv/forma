@@ -42,7 +42,7 @@ Shapes in four and more dimensions turn in their own space and are projected liv
 
 **Engineering tools**: a units and precision setting in the top bar (decimal places or significant figures; fixed, scientific or engineering notation; degrees or radians) that every reading follows. A Properties section for any closed solid, on the Solid bench or from the library: pick a material (or type a density) for its mass, centroid, inertia tensor, principal moments and axes, radii of gyration and bounding box, integrated exactly over flat faces and over the drawn mesh for curved ones (the panel says which). On the Shapes bench, a section plane cuts any closed shape and gives the cut's area, perimeter, centroid and second moments of area; bounding box, axes and vertex layers. On the Solid bench, an angle tool, axes and dimension layers, and a grid and snap setting (grid step and angle step).
 
-**View**: solids are drawn as refracting glass, opaque clay or x-ray, in perspective or parallel projection. A view cube turns with the model: click a face to look from that side, drag it to orbit. `Ctrl K` opens a command list with every tool, view, export and formula.
+**View**: solids are drawn as refracting glass, opaque clay or x-ray, in perspective or parallel projection. A view cube turns with the model: click a face to look from that side, drag it to orbit. `Ctrl K` opens a command list with every tool, view, export and formula. The canvas is drawn as sharply as the device can keep moving smoothly: frames that come slowly lower the sharpness a step, and it rises again when there is time to spare.
 
 **Export**: an image (with or without background), an STL in millimetres for 3D printing, the unfolded net as an SVG at true size to print, cut and fold, or a link that opens as an independent copy.
 
@@ -103,6 +103,7 @@ On Windows the Rust steps run inside WSL; `scripts/wsl-cargo.sh` and `scripts/ws
 ```bash
 cargo test -p forma-core           # geometry, parser, solver, eigen, fields, truss, atlas
 cd apps/web && npm run test:e2e    # 33 browser tests against the running app
+cd apps/web && npm run test:net    # presenting from a phone over the real relays (needs the internet)
 ```
 
 The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change). They include the two acceptance scenarios:
@@ -110,16 +111,19 @@ The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change).
 1. **Double-volume**: draw a rectangle, set 4 cm x 3 cm, extrude to 5 cm (V = 60), drag to 10 cm (V = 120, base area 12), lock `w` and `d`, enter V = 96, and the height solves to 8.00 cm.
 2. **Truss load**: build a triangle truss with a pin, a roller and a downward load, drag the apex down, and compression and the heatmap rise to peak red.
 
+`npm run test:net` opens a big screen and a phone in two browsers that share nothing and checks presenting over the public relays: a direct link, the relays alone, only the port-443 relay, a phone that reloads, a phone that goes silent for 25 seconds, and a code with a forged key.
+
 ## Presenting from a phone
 
-There is no server of Forma's own and nothing is stored. The phone runs the whole workspace and sends what changes; the big screen draws it. The two can be on different networks (school Wi-Fi and mobile data, say): every message goes through two public MQTT relays at once, so either can fail without dropping the link, and when the two networks allow it the link moves to a direct WebRTC channel. Both ends need the internet.
+There is no server of Forma's own and nothing is stored. The phone runs the whole workspace and sends what changes; the big screen draws it. The two can be on different networks (school Wi-Fi and mobile data, say): every message goes through three public MQTT relays at once, so any of them can fail without dropping the link, and when the two networks allow it the link moves to a direct WebRTC channel. One relay listens on port 443, for networks that let only ordinary web traffic through. Both ends need the internet.
 
 - **Smooth between updates.** A dragged size arrives a few times a second, so the big screen eases the camera toward each pose and blends a shape across the gap instead of stepping.
 - **Any screen shape.** The camera travels as a direction and the width of world that fits across, so a portrait phone and a landscape screen each frame the model for themselves.
 - **Private.** Every message is end-to-end encrypted (AES-GCM) with a key derived from the code's one-time secret, which sits in the link's `#fragment` and so never reaches any server; the relays see only ciphertext, on a topic name that reveals nothing about the key.
 - **Signed.** The big screen and each phone sign what they send with a key of their own. The screen's public key is in the code; a phone's id is a hash of its key. Nobody can speak as another device.
 - **No replays.** Each time a phone joins it is given a fresh token that every later message must carry, and messages are numbered, so recordings and the second relay's copies are dropped.
-- **Recovers by itself.** A phone that sleeps or loses signal reconnects and sends the whole workspace again.
+- **Recovers by itself.** A phone that sleeps or loses signal reconnects and sends the whole workspace again. A phone that reloads comes back as the same device (it keeps its key in its own browser), so it is not asked about twice. Both screens are kept awake.
+- **The presenter directs the big screen** from the Screen tab: a hold (the screen keeps what it has while the next thing is set up), a blank, a camera that follows the phone, stays put or turns by itself, a drawing style and canvas of its own, and a pointer: touch the model on the phone and a dot shows on that spot of the model on the big screen. Values hidden from the class stay readable on the phone.
 
 ## What is trusted
 
