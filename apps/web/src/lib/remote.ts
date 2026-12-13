@@ -1,8 +1,9 @@
 // The phone remote. The big screen (the stage) and a phone or tablet (the
-// remote) talk straight to each other over WebRTC. A public PeerJS server only
-// introduces them: it stores nothing and never sees a command. The QR code on
-// the stage carries the stage's address and a one-time key, and the stage
-// obeys only a device that sends that key first.
+// remote) talk over an end-to-end encrypted link (lib/link) that works from any
+// network: through two public relays, and straight from device to device when
+// the networks allow it. The QR code on the stage carries the stage's address
+// and a one-time key; the key never leaves the two devices, and the stage obeys
+// only a device that sends it first.
 //
 // The same messages can also travel between two tabs of one browser ("tab"),
 // which is how the end-to-end tests drive it without a network.
@@ -10,8 +11,12 @@
 // Everything that arrives is checked here before anyone acts on it.
 
 import type { Viewpoint } from "@/store/bus";
+import { Link } from "./link/link";
 
-export type Via = "peer" | "tab";
+export type Via = "net" | "tab";
+
+/** How the remote reaches the stage right now. */
+export type Carrier = "direct" | "relay" | "none";
 
 export interface Pairing {
   /** The stage's address. */
@@ -56,7 +61,7 @@ export function readPairing(): Pairing | null {
   const id = q.get("remote");
   const key = q.get("key");
   if (!id || !key || !ID.test(id) || !KEY.test(key)) return null;
-  return { id, key, via: q.get("via") === "tab" ? "tab" : "peer" };
+  return { id, key, via: q.get("via") === "tab" ? "tab" : "net" };
 }
 
 /** Same length, same characters, in time that does not depend on where they differ. */
@@ -79,71 +84,224 @@ export interface StageHandlers {
 }
 
 export interface RemoteHandlers {
+  /** Answered by the stage: on the first contact, and again after any reconnection. */
   onOpen(ch: Channel): void;
   onMessage(msg: unknown): void;
+  /** The stage stopped answering; the remote keeps trying. */
+  onLost(): void;
+  /** The stage hung up. */
   onClose(): void;
   onError(text: string): void;
+  onCarrier(c: Carrier): void;
 }
-
-const PEER_ERRORS: Record<string, string> = {
-  "peer-unavailable": "The big screen is not listening. Start the remote on it again and scan the new code.",
-  network: "No connection to the internet, which is needed for the first handshake.",
-  "server-error": "The introduction service did not answer. Try again in a moment.",
-  "socket-error": "The introduction service did not answer. Try again in a moment.",
-  "socket-closed": "The introduction service closed the connection. Try again.",
-  "unavailable-id": "That address is taken. Start the remote again for a fresh code.",
-  "webrtc": "This network does not allow a direct link between the two devices.",
-  "browser-incompatible": "This browser cannot make a direct link. Try a current Chrome, Edge, Firefox or Safari.",
-};
-
-const peerError = (type: string) => PEER_ERRORS[type] ?? "The two devices could not connect.";
 
 /** Listen on the stage. Returns a function that stops listening and drops every remote. */
 export async function listen(p: Pairing, h: StageHandlers): Promise<() => void> {
-  if (p.via === "tab") return listenTab(p, h);
-  const { Peer } = await import("peerjs");
-  const peer = new Peer(p.id, { debug: 0 });
-  const open = new Set<{ close(): void }>();
-  peer.on("open", () => h.onReady());
-  peer.on("connection", (conn) => {
-    open.add(conn);
-    const ch: Channel = { send: (m) => conn.open && conn.send(m), close: () => conn.close() };
-    conn.on("open", () => h.onOpen(ch));
-    conn.on("data", (d) => h.onMessage(ch, d));
-    conn.on("close", () => {
-      open.delete(conn);
-      h.onClose(ch);
-    });
-    conn.on("error", () => conn.close());
-  });
-  // Losing the introduction service does not cut a remote that is already connected; reconnect for the next one.
-  peer.on("disconnected", () => !peer.destroyed && peer.reconnect());
-  peer.on("error", (e) => h.onError(peerError(e.type)));
-  return () => {
-    for (const c of open) c.close();
-    peer.destroy();
-  };
+  return p.via === "tab" ? listenTab(p, h) : listenNet(p, h);
 }
 
 /** Connect from the remote. Returns a function that hangs up. */
 export async function connect(p: Pairing, h: RemoteHandlers): Promise<() => void> {
-  if (p.via === "tab") return connectTab(p, h);
-  const { Peer } = await import("peerjs");
-  const peer = new Peer({ debug: 0 });
-  let closed = false;
-  peer.on("open", () => {
-    const conn = peer.connect(p.id, { reliable: true, serialization: "json" });
-    const ch: Channel = { send: (m) => conn.open && conn.send(m), close: () => conn.close() };
-    conn.on("open", () => h.onOpen(ch));
-    conn.on("data", (d) => h.onMessage(d));
-    conn.on("close", () => {
-      if (!closed) h.onClose();
-    });
+  return p.via === "tab" ? connectTab(p, h) : connectNet(p, h);
+}
+
+// Over the network. A phone says hello to whoever holds the key until the stage
+// welcomes it and sends the first state; then it pings, and says hello again if
+// the stage goes quiet (a phone that slept, a relay that blinked). The stage drops
+// a phone it has not heard from for a while. Once a phone is in and has its state,
+// the stage offers it a direct channel, a few times; the relay carries everything
+// until one opens, so setting up WebRTC never delays the first contact.
+
+/** The secret both ends derive their keys from. It travels only in the QR code's #fragment. */
+const secretOf = (p: Pairing) => new TextEncoder().encode(`${p.id}:${p.key}`);
+
+const MAX_REMOTES = 8;
+/** The stage drops a phone that has been silent this long (ms). */
+const SILENT = 15000;
+/** A phone pings this often, and says hello this often until it is in (ms). */
+const BEAT = 1500;
+/** A phone with no pong for this long has lost the stage (ms). */
+const LOST = 7000;
+
+const secure = () => typeof window !== "undefined" && window.isSecureContext && !!crypto?.subtle;
+
+async function listenNet(p: Pairing, h: StageHandlers): Promise<() => void> {
+  if (!secure()) throw new Error("The remote needs a secure page (https).");
+  interface Line {
+    ch: Channel;
+    seen: number;
+    /** Direct channels offered so far. */
+    tries: number;
+    /** When to offer the next one; Infinity until the phone has spoken. */
+    next: number;
+  }
+  const lines = new Map<string, Line>();
+  let link: Link | null = null;
+  let ready = false;
+  const drop = (id: string, tell: boolean) => {
+    const line = lines.get(id);
+    if (!line) return;
+    lines.delete(id);
+    link?.dropDirect(id);
+    if (tell) h.onClose(line.ch);
+  };
+  link = await Link.open(secretOf(p), "stage", {
+    message: (e) => {
+      const l = link;
+      if (!l) return;
+      let line = lines.get(e.i);
+      if (e.t === "hello") {
+        if (!line) {
+          if (lines.size >= MAX_REMOTES) return;
+          const id = e.i;
+          const ch: Channel = {
+            send: (m) => l.send(id, "m", m),
+            close: () => {
+              l.send(id, "bye");
+              drop(id, false);
+            },
+          };
+          line = { ch, seen: Date.now(), tries: 0, next: Infinity };
+          lines.set(id, line);
+          l.send(id, "welcome");
+          h.onOpen(ch);
+        } else {
+          line.seen = Date.now();
+          l.send(e.i, "welcome");
+        }
+        return;
+      }
+      if (!line || e.r !== l.id) return;
+      line.seen = Date.now();
+      // Its first word (the key) has been answered with the state: time to try a direct channel.
+      if (e.t === "m" && line.next === Infinity) line.next = Date.now() + 1000;
+      if (e.t === "m") h.onMessage(line.ch, e.d);
+      else if (e.t === "ping") l.send(e.i, "pong", undefined, true);
+      else if (e.t === "rtc") void l.rtc(e.i, e.d);
+      else if (e.t === "bye") drop(e.i, true);
+    },
+    gap: () => {},
+    status: () => {
+      if (!ready && link && link.brokersUp > 0) {
+        ready = true;
+        clearTimeout(offline);
+        h.onReady();
+      }
+    },
   });
-  peer.on("error", (e) => h.onError(peerError(e.type)));
+  const offline = setTimeout(() => !ready && h.onError("This screen cannot reach the relay. Check its internet connection; it keeps trying."), 12000);
+  const sweep = setInterval(() => {
+    const l = link;
+    if (!l) return;
+    const now = Date.now();
+    for (const [id, line] of lines) {
+      if (now - line.seen > SILENT) drop(id, true);
+      // A direct channel that failed or dropped is offered again, a few times.
+      else if (!l.isDirect(id) && line.tries < 3 && now >= line.next) {
+        line.tries++;
+        line.next = now + 10000 * line.tries;
+        void l.offerDirect(id);
+      }
+    }
+  }, 1000);
+  return () => {
+    clearTimeout(offline);
+    clearInterval(sweep);
+    const l = link;
+    link = null;
+    if (!l) return;
+    for (const id of lines.keys()) l.send(id, "bye");
+    lines.clear();
+    // Give the goodbyes a moment to leave.
+    setTimeout(() => l.close(), 500);
+  };
+}
+
+async function connectNet(p: Pairing, h: RemoteHandlers): Promise<() => void> {
+  if (!secure()) {
+    h.onError("The remote needs a secure page. Open the link from the QR code exactly as it is (https).");
+    return () => {};
+  }
+  let stage: string | null = null;
+  /** The stage has sent its state since the last hello: this phone is in. */
+  let heard = false;
+  let lastPong = Date.now();
+  let lostAt = 0;
+  let closed = false;
+  let told = false;
+  let carrier: Carrier = "none";
+  const ch: Channel = {
+    send: (m) => stage && link.send(stage, "m", m),
+    close: () => stage && link.send(stage, "bye"),
+  };
+  const report = () => {
+    const c: Carrier = stage && link.isDirect(stage) ? "direct" : link.brokersUp > 0 ? "relay" : "none";
+    if (c !== carrier) h.onCarrier((carrier = c));
+  };
+  const link: Link = await Link.open(secretOf(p), "remote", {
+    message: (e) => {
+      if (closed || e.r !== link.id) return;
+      if (e.t === "welcome") {
+        if (stage !== e.i) {
+          if (stage) link.dropDirect(stage);
+          stage = e.i;
+        }
+        lastPong = Date.now();
+        lostAt = 0;
+        clearTimeout(slow);
+        report();
+        h.onOpen(ch);
+        return;
+      }
+      if (e.i !== stage) return;
+      if (e.t === "m") {
+        heard = true;
+        lastPong = Date.now();
+        h.onMessage(e.d);
+      } else if (e.t === "pong") lastPong = Date.now();
+      else if (e.t === "rtc") void link.rtc(e.i, e.d);
+      else if (e.t === "bye") {
+        closed = true;
+        h.onClose();
+      }
+    },
+    // Lost messages: say hello again and the stage answers with its whole state.
+    gap: (sender) => {
+      if (sender === stage) heard = false;
+    },
+    status: () => {
+      if (closed) return;
+      report();
+      // A relay just came up: say hello now rather than at the next beat.
+      if (!heard && link.brokersUp > 0) greet();
+    },
+  });
+  const greet = () => link.send(null, "hello");
+  const slow = setTimeout(() => h.onError("The big screen has not answered yet. Check that its remote is still on; this keeps trying."), 20000);
+  greet();
+  report();
+  const beat = setInterval(() => {
+    if (closed) return;
+    const now = Date.now();
+    if (!heard || lostAt) greet();
+    if (!stage) return;
+    link.send(stage, "ping", undefined, true);
+    if (!lostAt && now - lastPong > LOST) {
+      lostAt = now;
+      heard = false;
+      h.onLost();
+    }
+    if (lostAt && now - lostAt > 30000 && !told) {
+      told = true;
+      h.onError("The big screen stopped answering. If its remote was stopped or restarted, scan the new code.");
+    }
+  }, BEAT);
   return () => {
     closed = true;
-    peer.destroy();
+    clearTimeout(slow);
+    clearInterval(beat);
+    if (stage) link.send(stage, "bye");
+    setTimeout(() => link.close(), 500);
   };
 }
 

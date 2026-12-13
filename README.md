@@ -111,14 +111,14 @@ The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change).
 
 ## The phone remote
 
-There is no server of Forma's own and nothing is stored. The big screen and the phone connect directly over WebRTC. A public PeerJS server only introduces them for the first second (both devices need the internet for that); after that the commands go device to device. If a school network blocks direct links between devices, mirror a tablet to the screen instead.
+There is no server of Forma's own and nothing is stored. The phone and the big screen can be on different networks (school Wi-Fi and mobile data, say): every message goes through two public MQTT relays at once, so either can fail without dropping the link, and when the two networks allow it the link moves to a direct WebRTC channel. Both ends need the internet. Every message is end-to-end encrypted (AES-GCM) with a key derived from the QR code's one-time secret, which sits in the link's `#fragment` and so never reaches any server; the relays see only ciphertext, on a topic name that reveals nothing about the key. Messages are numbered, so the copies the second relay delivers are dropped and nothing is applied twice. A phone that sleeps or loses signal reconnects by itself and gets the whole state again.
 
 ## What is trusted
 
 Nothing that arrives from outside.
 
 - **Scenes** from links, storage and other people are rebuilt field by field with type and range checks. A link is refused if it is larger than 512 KB after inflation, and inflation stops at that size.
-- **Remote commands.** The code on the big screen holds a random address and a one-time 128-bit key. The screen drops any remote whose first message is not that key, and after that obeys only a fixed list of commands (turn, zoom, view, a known dimension or shape setting, step, hide, stage, play), with every number clamped. A remote can never send a scene. A new code is made each time the remote starts.
+- **Remote commands.** The code on the big screen holds a random address and a one-time 128-bit key. Only a device with the key can seal or open a message on the link; the screen still drops any remote whose first message is not that key, and after that obeys only a fixed list of commands (turn, zoom, view, a known dimension or shape setting, step, hide, stage, play), with every number clamped. A remote can never send a scene. A new code is made each time the remote starts.
 
 ## Keyboard
 

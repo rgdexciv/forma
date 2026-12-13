@@ -271,7 +271,7 @@ const status = (patch: Partial<RemoteStatus>) => actions.setUI({ remote: { ...ge
 
 export const remote = {
   /** Start listening for a phone. Returns when the QR code can be shown. */
-  async start(via: Via = "peer") {
+  async start(via: Via = "net") {
     if (session) return;
     // Claimed before the first await, so a stop that comes while starting is not lost.
     const mine: Session = { stop: () => {}, unsubscribe: () => {}, cancelled: false };
@@ -299,20 +299,27 @@ export const remote = {
     const count = () => status({ devices: trusted.size, status: trusted.size ? "connected" : "waiting" });
     try {
       const stop = await listen(pairing, {
-        onReady: () => !mine.cancelled && get().ui.remote.status === "starting" && status({ status: "waiting" }),
+        onReady: () => {
+          const s = get().ui.remote.status;
+          if (!mine.cancelled && !trusted.size && (s === "starting" || s === "error")) status({ status: "waiting", error: null });
+        },
         onOpen: () => {},
         onMessage: (ch, raw) => {
           const c = readCommand(raw);
           if (!c) return;
-          if (!trusted.has(ch)) {
+          if (c.t === "hello") {
             // The first word from a remote must be the key from the QR code, or the line is dropped.
-            if (c.t !== "hello" || !sameKey(c.key, pairing.key)) return ch.close();
-            trusted.add(ch);
-            count();
+            if (!sameKey(c.key, pairing.key)) return ch.close();
+            if (!trusted.has(ch)) {
+              trusted.add(ch);
+              count();
+            }
+            // A remote says hello again after a reconnection: it gets the whole state.
             ch.send(snapshot());
             return;
           }
-          if (c.t !== "hello") obey(c);
+          // Nothing is obeyed before the key.
+          if (trusted.has(ch)) obey(c);
         },
         onClose: (ch) => {
           trusted.delete(ch);

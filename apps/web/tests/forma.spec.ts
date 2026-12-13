@@ -861,7 +861,7 @@ test("a phone remote steers the big screen, and only with the key from its code"
     window.__forma.lesson.add();
     window.__forma.lesson.go(0);
   });
-  // The tab transport carries the same messages as WebRTC, between two pages of one browser.
+  // The tab transport carries the same messages as the network link, between two pages of one browser.
   await page.evaluate(() => window.__forma.startRemote("tab"));
   await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
   const link = await state<string>(page, "s.ui.remote.link");

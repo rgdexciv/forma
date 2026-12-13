@@ -5,11 +5,12 @@
 
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Maximize, Minus, Pause, Play, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { connect, readState, type Channel, type Command, type Pairing, type RemoteParam, type StageState } from "@/lib/remote";
+import { connect, readState, type Carrier, type Channel, type Command, type Pairing, type RemoteParam, type StageState } from "@/lib/remote";
 import * as I from "./icons";
 import { Slider, Toggle } from "./ui";
 
-type Link = "connecting" | "open" | "closed" | "error";
+/** "lost": the big screen went quiet and the remote is reconnecting. */
+type Link = "connecting" | "open" | "lost" | "closed" | "error";
 
 const VIEWS: { v: Extract<Command, { t: "view" }>["v"]; label: string }[] = [
   { v: "iso", label: "3D" },
@@ -135,6 +136,7 @@ export default function Remote({ pairing }: { pairing: Pairing }) {
   const [link, setLink] = useState<Link>("connecting");
   const [error, setError] = useState("");
   const [state, setState] = useState<StageState | null>(null);
+  const [carrier, setCarrier] = useState<Carrier>("none");
   const channel = useRef<Channel | null>(null);
   const send = (c: Command) => channel.current?.send(c);
 
@@ -146,17 +148,20 @@ export default function Remote({ pairing }: { pairing: Pairing }) {
         channel.current = ch;
         // The key from the QR code first: the big screen ignores a remote that does not have it.
         ch.send({ t: "hello", key: pairing.key });
+        setError("");
         setLink("open");
       },
       onMessage: (raw) => {
         const s = readState(raw);
         if (s) setState(s);
       },
+      onLost: () => setLink("lost"),
       onClose: () => setLink("closed"),
       onError: (text) => {
         setError(text);
-        setLink("error");
+        setLink((l) => (l === "open" ? l : "error"));
       },
+      onCarrier: setCarrier,
     }).then((s) => {
       if (dead) s();
       else stop = s;
@@ -176,12 +181,17 @@ export default function Remote({ pairing }: { pairing: Pairing }) {
         <I.Mark size={24} />
         <span className="text-[1.15em] font-semibold">Forma remote</span>
         <span className="ml-auto flex items-center gap-1.5 text-ink-2" role="status" data-testid="remote-link-status">
-          <span className={`inline-block h-2.5 w-2.5 rounded-full ${link === "open" && state ? "bg-[var(--tension)]" : link === "connecting" ? "bg-[var(--amber)]" : "bg-[var(--compression)]"}`} aria-hidden="true" />
-          {link === "open" ? (state ? "Connected" : "Waiting for the screen") : link === "connecting" ? "Connecting" : link === "closed" ? "The big screen closed the link" : "Not connected"}
+          <span className={`inline-block h-2.5 w-2.5 rounded-full ${link === "open" && state ? "bg-[var(--tension)]" : link === "connecting" || link === "lost" || (link === "error" && error) ? "bg-[var(--amber)]" : "bg-[var(--compression)]"}`} aria-hidden="true" />
+          {link === "open" ? (state ? "Connected" : "Waiting for the screen") : link === "connecting" ? "Connecting" : link === "lost" ? "Reconnecting" : link === "closed" ? "The big screen closed the link" : "Still trying"}
         </span>
       </header>
+      {link === "open" && state && carrier !== "none" && (
+        <p className="-mt-2 mb-2 text-right text-ink-3" data-testid="remote-carrier">
+          {carrier === "direct" ? "Direct link · end-to-end encrypted" : "Relayed · end-to-end encrypted"}
+        </p>
+      )}
 
-      {link === "error" && <p className="card mb-3 p-3 text-danger" role="alert">{error}</p>}
+      {error && link !== "open" && <p className="card mb-3 p-3 text-danger" role="alert">{error}</p>}
 
       {state && (
         <>

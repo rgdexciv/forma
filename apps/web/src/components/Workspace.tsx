@@ -92,7 +92,7 @@ export default function Workspace() {
           actions,
           shape: (id: string) => actions.loadShape(id),
           lesson,
-          startRemote: (via: "peer" | "tab") => remote.start(via),
+          startRemote: (via: "net" | "tab") => remote.start(via),
           stopRemote: () => remote.stop(),
           // Build one shape straight from the engine: for checking the whole library in a browser.
           buildShape: (id: string, params: Record<string, number> = {}) => {

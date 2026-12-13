@@ -55,7 +55,7 @@ function PhoneRemote() {
   if (r.status === "off")
     return (
       <>
-        <p className="mb-2 text-ink-2 [text-wrap:pretty]">Steer this screen from a phone or tablet: turn the model, change its size, step through the lesson. The two devices connect directly; nothing is stored anywhere.</p>
+        <p className="mb-2 text-ink-2 [text-wrap:pretty]">Steer this screen from a phone or tablet on any network, Wi-Fi or mobile data: turn the model, change its size, step through the lesson. The link is end-to-end encrypted and nothing is stored anywhere.</p>
         <button type="button" className="btn btn-primary w-full" data-testid="remote-start" onClick={() => void remote.start()}>
           <Smartphone size={16} strokeWidth={1.75} />
           Show a code for the phone
