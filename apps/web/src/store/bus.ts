@@ -4,6 +4,16 @@ export const emit = (name: "descend" | "frame") => bus.dispatchEvent(new Event(n
 
 export type Viewpoint = "iso" | "top" | "front" | "right" | "back" | "left" | "bottom";
 
+/** A camera as any screen can show it: the direction, the point looked at, and the world width that fits across. */
+export interface CameraPose {
+  az: number;
+  polar: number;
+  x: number;
+  y: number;
+  z: number;
+  span: number;
+}
+
 /** What the chrome may ask of the canvas. */
 export interface CanvasApi {
   lookFrom(v: Viewpoint): void;
@@ -12,6 +22,9 @@ export interface CanvasApi {
   orbit(dx: number, dy: number): void;
   release(): void;
   snapshot(transparent: boolean): Promise<Blob | null>;
+  pose(): CameraPose;
+  /** Ease toward a camera another screen is showing. */
+  follow(pose: CameraPose): void;
 }
 
 let api: CanvasApi | null = null;

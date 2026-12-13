@@ -898,6 +898,82 @@ test("a phone remote steers the big screen, and only with the key from its code"
   await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("off");
 });
 
+test("a phone presents its workspace and the big screen follows", async ({ context, page }) => {
+  await open(page);
+  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
+  await page.evaluate(() => window.__forma.screen.start("tab"));
+  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
+  const link = await state<string>(page, "s.ui.remote.link");
+
+  // The phone: a workspace of its own, a box 4 by 3 by 5. Its animations land at once, since
+  // only the page in front (the big screen, as in class) gets animation frames.
+  const phone = await context.newPage();
+  await phone.emulateMedia({ reducedMotion: "reduce" });
+  await open(phone);
+  await phone.evaluate(() => window.__forma.actions.newWorkspace());
+  await tid(phone, "start-box").click();
+  await expect.poll(() => state<number>(phone, "s.scene.solid.height")).toBe(5);
+  await page.bringToFront();
+
+  // Both hold a workspace, so the phone is asked which one to show.
+  await phone.evaluate((l) => window.__forma.presentTo(l), link);
+  await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("choose");
+  expect(await state<string>(phone, "s.ui.presenting.offer.bench")).toBe("Solid");
+  await phone.evaluate(() => window.__forma.presenter.choose("mine"));
+  await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("live");
+  const id = await state<string>(phone, "s.scene.id");
+  await expect.poll(() => state<string>(page, "s.scene.id")).toBe(id);
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(5);
+  expect(await state<boolean>(page, "s.ui.stage")).toBe(true);
+  expect(await state<string>(page, "s.ui.remote.status")).toBe("connected");
+
+  // A change of size, the picture settings and the camera all follow.
+  await phone.evaluate(() => window.__forma.actions.setMeasure("height", 7, { label: "Set height" }));
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(7);
+  await phone.evaluate(() => window.__forma.actions.setUI({ style: "clay", parallel: true }));
+  await expect.poll(() => state<string>(page, "s.ui.style")).toBe("clay");
+  expect(await state<boolean>(page, "s.ui.parallel")).toBe(true);
+  const before = await page.evaluate(() => window.__forma.pose().az);
+  await phone.evaluate(() => window.__forma.orbit(120, 0));
+  const turned = await phone.evaluate(() => window.__forma.pose().az);
+  await expect.poll(() => page.evaluate(() => window.__forma.pose().az)).toBeCloseTo(turned, 2);
+  expect(Math.abs(turned - before)).toBeGreaterThan(0.3);
+
+  // Another bench, and a lesson built on the phone.
+  await phone.evaluate(() => window.__forma.shape(window.__forma.findShape("Klein bottle")));
+  await expect.poll(() => state<string>(page, "s.scene.mode")).toBe("shapes");
+  expect(await state<string>(page, "s.scene.shapes.id")).toBe(await state<string>(phone, "s.scene.shapes.id"));
+  await phone.evaluate(() => {
+    window.__forma.lesson.add();
+    window.__forma.shape(window.__forma.findShape("Torus"));
+    window.__forma.lesson.add();
+    window.__forma.lesson.go(0);
+  });
+  await expect.poll(() => state<number>(page, "s.scene.lesson.steps.length")).toBe(2);
+  await expect.poll(() => state<number>(page, "s.scene.lesson.at")).toBe(0);
+  // A clicker on the big screen's own keyboard: the phone does the stepping, and the screen follows.
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => state<number>(phone, "s.scene.lesson.at")).toBe(1);
+  await expect.poll(() => state<number>(page, "s.scene.lesson.at")).toBe(1);
+  expect(await state<string>(page, "s.scene.shapes.id")).toBe(await state<string>(phone, "s.scene.shapes.id"));
+
+  // The big screen ends it: the phone is told, and the screen keeps what was on show.
+  await page.evaluate(() => window.__forma.screen.stop());
+  await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("closed");
+  expect(await state<boolean>(page, "s.ui.stage")).toBe(false);
+  expect(await state<string>(page, "s.scene.id")).toBe(id);
+
+  // A phone with nothing of its own takes the big screen's workspace without being asked.
+  await page.evaluate(() => window.__forma.screen.start("tab"));
+  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
+  const again = await state<string>(page, "s.ui.remote.link");
+  await phone.evaluate(() => window.__forma.actions.newWorkspace());
+  await phone.evaluate((l) => window.__forma.presentTo(l), again);
+  await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("live");
+  expect(await state<string>(phone, "s.scene.id")).toBe(id);
+  expect(await state<number>(phone, "s.scene.lesson.steps.length")).toBe(2);
+});
+
 // ------------------------------------------------------------ engineer's tools
 
 test("units and precision: notation, places and angles reach the readouts, and persist", async ({ page }) => {

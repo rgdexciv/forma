@@ -99,6 +99,16 @@ export interface RemoteStatus {
   error: string | null;
 }
 
+/** Presenting from this device: its workspace is what a big screen shows. */
+export interface PresentStatus {
+  /** "choose": both devices hold a workspace and this one is asked which to show. */
+  status: "off" | "connecting" | "choose" | "live" | "lost" | "closed" | "error";
+  carrier: "direct" | "relay" | "none";
+  error: string | null;
+  /** What the big screen holds, while this device is asked which workspace to show. */
+  offer: { title: string; bench: string; steps: number } | null;
+}
+
 export interface UI {
   tool: Tool;
   snap: boolean;
@@ -150,6 +160,7 @@ export interface UI {
   /** Clean stage: only the model and its caption, for the big screen. */
   stage: boolean;
   remote: RemoteStatus;
+  presenting: PresentStatus;
   prefs: Prefs;
   /** The cutting plane on the Shapes bench: height as a fraction of the shape, tilt and turn in degrees. */
   cut: { z: number; tilt: number; yaw: number };
@@ -221,6 +232,7 @@ const initialUI: UI = {
   shapePlaying: false,
   stage: false,
   remote: { status: "off", link: null, devices: 0, error: null },
+  presenting: { status: "off", carrier: "none", error: null, offer: null },
   prefs: DEFAULT_PREFS,
   cut: { z: 0.5, tilt: 0, yaw: 0 },
   gridMenu: false,
@@ -559,6 +571,22 @@ export const actions = {
 
   mutate,
   mutateSolid,
+
+  /** Show a scene another device is presenting: it is not an undo step here. */
+  show(scene: Scene) {
+    replaceScene(scene, undefined, scene.solid !== get().scene.solid);
+  },
+
+  /** Open a whole workspace that arrived from another device. */
+  open(scene: Scene) {
+    openScene(scene);
+    void refreshWorkspaces();
+  },
+
+  /** Start the undo history again from the scene as it is now. */
+  rebase() {
+    resetHistory(get().scene);
+  },
 
   // ---- solid
 

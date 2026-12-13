@@ -27,6 +27,7 @@ import { backdropFragment, backdropVertex } from "@/shaders/backdrop";
 import { gridFragment, gridVertex } from "@/shaders/grid";
 import { glassFragment, glassVertex, shellFragment } from "@/shaders/glass";
 import { lineFragment, lineVertex } from "@/shaders/line";
+import type { CameraPose } from "@/store/bus";
 import { setHud } from "@/store/hud";
 import { useStore, type State, type Tool } from "@/store/store";
 import type { Mode } from "@/store/scene";
@@ -382,6 +383,26 @@ export class Stage {
   /** Turn to a named viewpoint, keeping the model where it is. */
   lookFrom(name: Viewpoint) {
     this.rig.to({ ...VIEWPOINTS[name] }, 0.7);
+  }
+
+  /** The shorter side of the area the panels leave open, in CSS pixels. */
+  private get open() {
+    return Math.max(120, Math.min(this.width - this.insets.right, this.height - this.insets.bottom - this.insets.top));
+  }
+
+  /**
+   * The camera in a form another screen can reproduce whatever its shape: where it
+   * looks from, and how much of the world fits across the open area.
+   */
+  pose(): CameraPose {
+    const { az, polar, target } = this.rig;
+    return { az, polar, x: target.x, y: target.y, z: target.z, span: this.wpp * this.open };
+  }
+
+  /** Show what another screen's camera shows, fitted to this screen's own open area. */
+  follow(p: CameraPose) {
+    this.rig.follow({ az: p.az, polar: p.polar, dist: this.rig.distFor(p.span / this.open, this.height), target: this.tmp.set(p.x, p.y, p.z) });
+    this.invalidate();
   }
 
   /** The pointer's place on the working plane, for the readout and the lit cells. */

@@ -49,7 +49,7 @@ function blendShape(a: ShapeJson | null, b: ShapeJson | null, k: number): ShapeJ
 }
 
 /** The scene part way between two steps, or null when it should jump instead. */
-function blend(a: StepScene, b: StepScene, k: number): StepScene | null {
+export function blend(a: StepScene, b: StepScene, k: number): StepScene | null {
   if (a.mode !== b.mode) return null;
   if (a.mode === "solid") {
     const shape = blendShape(a.solid.shape, b.solid.shape, k);
@@ -171,7 +171,7 @@ export const lesson = {
 // ------------------------------------------------------------------- remote
 
 const DIMS: MeasureId[] = ["width", "depth", "radius", "sides", "sideA", "sideB", "angleC", "height"];
-const BENCH: Record<Scene["mode"], string> = { solid: "Solid", surface: "Surface", field: "Field", matrix: "Matrix", truss: "Truss", shapes: "Shapes" };
+export const BENCH: Record<Scene["mode"], string> = { solid: "Solid", surface: "Surface", field: "Field", matrix: "Matrix", truss: "Truss", shapes: "Shapes" };
 
 /** What the remote shows, built from the stage's state. */
 function snapshot(): StageState {

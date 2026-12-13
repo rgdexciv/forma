@@ -49,6 +49,8 @@ export class Rig {
   /** Zoom still to be spent, as a logarithm, about a fixed world point. */
   private pending = 0;
   private anchor: Vector3 | null = null;
+  /** A pose another screen is showing, eased toward a little every frame. */
+  private chase: { az: number; polar: number; dist: number; x: number; y: number; z: number } | null = null;
 
   constructor(private onChange: () => void) {
     this.camera.up.set(0, 0, 1);
@@ -81,6 +83,28 @@ export class Rig {
   /** World units covered by one CSS pixel at the target. */
   wpp(viewportHeight: number) {
     return (2 * this.dist * HALF_TAN) / Math.max(1, viewportHeight);
+  }
+
+  /** The distance at which one CSS pixel covers `wpp` world units. */
+  distFor(wpp: number, viewportHeight: number) {
+    return (wpp * Math.max(1, viewportHeight)) / (2 * HALF_TAN);
+  }
+
+  /**
+   * Follow a camera that arrives a few times a second: ease toward each pose instead of
+   * jumping to it, so the turn stays smooth between updates.
+   */
+  follow(pose: Pose) {
+    this.tween?.kill();
+    this.tween = null;
+    this.busy = false;
+    this.spin.free = false;
+    this.pending = 0;
+    let az = pose.az;
+    while (az - this.az > Math.PI) az -= 2 * Math.PI;
+    while (az - this.az < -Math.PI) az += 2 * Math.PI;
+    this.chase = { az, polar: clamp(pose.polar, MIN_POLAR, LOW_POLAR), dist: clamp(pose.dist, 1.5, 900), x: pose.target.x, y: pose.target.y, z: pose.target.z };
+    if (reducedMotion()) this.step(1);
   }
 
   orbit(dx: number, dy: number) {
@@ -147,7 +171,23 @@ export class Rig {
 
   /** Advance momentum and zoom. Called once a frame. */
   step(dt: number) {
-    if (!this.spin.free && this.pending === 0) return;
+    if (!this.spin.free && this.pending === 0 && !this.chase) return;
+    if (this.chase) {
+      const c = this.chase;
+      const k = 1 - Math.exp(-dt * 16);
+      this.az += (c.az - this.az) * k;
+      this.polar += (c.polar - this.polar) * k;
+      this.dist *= Math.pow(c.dist / this.dist, k);
+      this.target.set(this.target.x + (c.x - this.target.x) * k, this.target.y + (c.y - this.target.y) * k, this.target.z + (c.z - this.target.z) * k);
+      const near = Math.abs(c.az - this.az) + Math.abs(c.polar - this.polar) < 2e-4 && Math.abs(c.dist / this.dist - 1) < 2e-4 && Math.hypot(c.x - this.target.x, c.y - this.target.y, c.z - this.target.z) < this.dist * 2e-4;
+      if (near || dt >= 1) {
+        this.az = c.az;
+        this.polar = c.polar;
+        this.dist = c.dist;
+        this.target.set(c.x, c.y, c.z);
+        this.chase = null;
+      }
+    }
     if (this.spin.free) {
       const s = this.spin;
       this.az += s.az * dt;
@@ -171,6 +211,7 @@ export class Rig {
     this.busy = false;
     this.spin.free = false;
     this.pending = 0;
+    this.chase = null;
   }
 
   /** Change between a normal and a parallel lens, keeping the model's size. */
@@ -231,6 +272,6 @@ export class Rig {
 
   /** True from the moment a glide is asked for until it ends or is cut short. */
   get moving() {
-    return this.busy || this.spin.free || this.pending !== 0;
+    return this.busy || this.spin.free || this.pending !== 0 || this.chase !== null;
   }
 }

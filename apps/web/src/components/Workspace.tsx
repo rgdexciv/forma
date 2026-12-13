@@ -17,6 +17,8 @@ import { Demonstration, Inspector, Status, Timeline, ToolDock, TopBar, ViewContr
 import { AtlasDrawer } from "./Drawers";
 import { ShapeLibrary } from "./Library";
 import { StageCaption, TeachDrawer } from "./Teach";
+import { readPairing } from "@/lib/remote";
+import { presenter, screen } from "@/store/present";
 import { lesson, remote } from "@/store/teach";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
@@ -66,6 +68,8 @@ export default function Workspace() {
           orbit: (dx, dy) => st.rig.orbit(dx, dy),
           release: () => st.rig.release(),
           snapshot: (clear) => st.snapshot(clear),
+          pose: () => st.pose(),
+          follow: (p) => st.follow(p),
         });
         // Keep the model centred in the area the inspector leaves open.
         const panel = document.querySelector<HTMLElement>("[data-inspector]");
@@ -94,6 +98,13 @@ export default function Workspace() {
           lesson,
           startRemote: (via: "net" | "tab") => remote.start(via),
           stopRemote: () => remote.stop(),
+          screen,
+          presenter,
+          // Present this page's workspace on the screen whose code holds this link.
+          presentTo: (link: string) => {
+            const pairing = readPairing(link);
+            return pairing ? presenter.start(pairing) : Promise.resolve();
+          },
           // Build one shape straight from the engine: for checking the whole library in a browser.
           buildShape: (id: string, params: Record<string, number> = {}) => {
             const t = performance.now();
@@ -112,6 +123,7 @@ export default function Workspace() {
             return { x: p.x + r.left, y: p.y + r.top };
           },
           wpp: () => st.wpp,
+          orbit: (dx: number, dy: number) => st.rig.orbit(dx, dy),
           pose: () => ({ polar: st.rig.polar, az: st.rig.az, dist: st.rig.dist, moving: { ...(st.rig as unknown as { spin: object }).spin, busy: (st.rig as unknown as { busy: boolean }).busy, pending: (st.rig as unknown as { pending: number }).pending } }),
           settled: () => !st.rig.moving && !actions.animating(),
           trussHeat: () => {
@@ -125,6 +137,8 @@ export default function Workspace() {
     return () => {
       dead = true;
       remote.stop();
+      screen.stop();
+      presenter.stop();
       bus.removeEventListener("frame", frame);
       insets?.disconnect();
       stopInsets();
@@ -148,13 +162,14 @@ export default function Workspace() {
       // On a clean stage the keys run the lesson: arrows, and the page keys a presentation clicker sends.
       if (useStore.getState().ui.stage && !typing) {
         if (e.key === "Escape") return actions.setUI({ stage: false });
+        // While a phone presents, its workspace is the one that steps; this screen follows.
         if (["ArrowRight", "PageDown", " "].includes(e.key)) {
           e.preventDefault();
-          return lesson.next();
+          return screen.ask("next") || lesson.next();
         }
         if (["ArrowLeft", "PageUp"].includes(e.key)) {
           e.preventDefault();
-          return lesson.prev();
+          return screen.ask("prev") || lesson.prev();
         }
       }
       if (mod && k === "z") {
