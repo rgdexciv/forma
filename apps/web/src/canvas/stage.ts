@@ -84,6 +84,9 @@ const DRAW_TOOLS = new Set<Tool>(["sketch", "rect", "circle", "ngon", "node", "m
 export const VIEWPOINTS = { iso: ISO, top: TOP, front: FRONT, right: RIGHT, back: BACK, left: LEFT, bottom: BOTTOM };
 export type Viewpoint = keyof typeof VIEWPOINTS;
 
+/** Steps of sharpness, as a share of the device's own: lowered when frames come slowly. */
+const SHARPNESS = [1, 0.8, 0.65, 0.5];
+
 export class Stage {
   readonly renderer: WebGLRenderer;
   readonly scene = new ThreeScene();
@@ -117,8 +120,19 @@ export class Stage {
   private lastBuffer: ArrayBuffer | null = null;
   private themed: ((t: Theme) => void)[] = [];
   private pointers = new Map<number, { x: number; y: number }>();
+  // Automatic quality: how sharp the canvas is drawn follows how fast this device draws it.
+  /** Index into SHARPNESS: 0 is the device's full sharpness. */
+  private level = 0;
+  /** Smoothed time between frames drawn back to back, in ms. */
+  private frameMs = 16;
+  private streak = 0;
+  private drewLast = false;
+  private tunedAt = 0;
+  /** After a step up that turned out too slow, when to try again. */
+  private retryAt = 0;
   private gesture: "view" | "orbit" | "pan" | "touch" | "point" | null = null;
   private pointedAt = 0;
+  private drawnAt = 0;
   private pinch = { dist: 0, x: 0, y: 0 };
   private prev: State | null = null;
   private unsubscribe: () => void;
@@ -653,12 +667,46 @@ export class Stage {
     const r = this.host.getBoundingClientRect();
     this.width = Math.max(1, Math.round(r.width));
     this.height = Math.max(1, Math.round(r.height));
-    this.sizeBuffers(Math.min(window.devicePixelRatio || 1, 2));
+    this.sizeBuffers(this.sharpness);
     this.resolution.value.set(this.width, this.height);
     this.backdropMat.uniforms.uAspect.value = this.width / this.height;
     this.rig.camera.aspect = this.width / this.height;
     this.rig.camera.updateProjectionMatrix();
     this.applyViewOffset();
+  }
+
+  /** Device pixels per CSS pixel the canvas is drawn at now. */
+  get sharpness() {
+    return Math.max(0.6, Math.min(window.devicePixelRatio || 1, 2) * SHARPNESS[this.level]);
+  }
+
+  /**
+   * Keep the model moving smoothly on any device. Frames that come slower than about thirty a
+   * second lower the sharpness a step; a steady sixty for a few seconds tries a step back up.
+   * Only frames drawn back to back are timed: the first after a rest says nothing.
+   */
+  private tune(now: number, ms: number) {
+    if (!this.drewLast) {
+      this.drewLast = true;
+      this.streak = 0;
+      return;
+    }
+    this.streak++;
+    this.frameMs += (Math.min(ms, 250) - this.frameMs) * 0.12;
+    // A dozen frames to judge by, or four when they are plainly slow: a struggling device should not wait.
+    const enough = this.streak >= 12 || (this.streak >= 4 && this.frameMs > 60);
+    if (!enough || now - this.tunedAt < 1200) return;
+    const before = this.level;
+    if (this.frameMs > 31 && this.level < SHARPNESS.length - 1) {
+      // A step up that did not hold is not tried again for a while.
+      if (now - this.tunedAt < 4000) this.retryAt = now + 25000;
+      this.level++;
+    } else if (this.frameMs < 18.5 && this.level > 0 && now - this.tunedAt > 5000 && now > this.retryAt) this.level--;
+    if (this.level === before) return;
+    this.tunedAt = now;
+    this.streak = 0;
+    this.sizeBuffers(this.sharpness);
+    this.invalidate();
   }
 
   private sizeBuffers(dpr: number) {
@@ -676,8 +724,13 @@ export class Stage {
     if (!s.ready) return;
     this.rig.step(dt);
     const animating = this.active?.frame?.(dt, s) ?? false;
-    if (!this.dirty && !animating && !this.rig.moving) return;
+    if (!this.dirty && !animating && !this.rig.moving) {
+      this.drewLast = false;
+      return;
+    }
     this.dirty = false;
+    this.tune(now, now - this.drawnAt);
+    this.drawnAt = now;
     this.active?.beforeRender?.(s);
 
     // Memory growth detaches every view onto the old buffer: rebind them all.

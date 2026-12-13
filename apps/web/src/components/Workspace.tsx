@@ -133,6 +133,7 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
             return { x: p.x + r.left, y: p.y + r.top };
           },
           wpp: () => st.wpp,
+          sharpness: () => st.sharpness,
           orbit: (dx: number, dy: number) => st.rig.orbit(dx, dy),
           pose: () => ({ polar: st.rig.polar, az: st.rig.az, dist: st.rig.dist, moving: { ...(st.rig as unknown as { spin: object }).spin, busy: (st.rig as unknown as { busy: boolean }).busy, pending: (st.rig as unknown as { pending: number }).pending } }),
           settled: () => !st.rig.moving && !actions.animating(),
