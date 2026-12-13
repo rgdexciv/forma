@@ -1075,3 +1075,43 @@ input[type="range"]:active::-webkit-slider-thumb {
 .theme-switching * {
   transition: none !important;
 }
+
+/* The presenter's pointer: a ring and a core, centred on a point of the model. */
+.pointer-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 15;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.pointer-dot::before,
+.pointer-dot::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  translate: -50% -50%;
+}
+.pointer-dot::before {
+  width: 2.6rem;
+  height: 2.6rem;
+  border: 3px solid var(--amber);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 22px 4px color-mix(in srgb, var(--amber) 55%, transparent);
+}
+.pointer-dot::after {
+  width: 0.7rem;
+  height: 0.7rem;
+  background: var(--amber);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pointer-dot::before {
+    animation: pointer-ring 1.4s ease-in-out infinite;
+  }
+}
+@keyframes pointer-ring {
+  50% {
+    scale: 0.82;
+  }
+}

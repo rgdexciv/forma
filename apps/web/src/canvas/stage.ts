@@ -29,7 +29,7 @@ import { glassFragment, glassVertex, shellFragment } from "@/shaders/glass";
 import { lineFragment, lineVertex } from "@/shaders/line";
 import type { CameraPose } from "@/store/bus";
 import { setHud } from "@/store/hud";
-import { useStore, type State, type Tool } from "@/store/store";
+import { actions, useStore, type State, type Tool } from "@/store/store";
 import type { Mode } from "@/store/scene";
 import type { Core } from "@/wasm/forma";
 import { WasmGeometry } from "./buffers";
@@ -117,7 +117,8 @@ export class Stage {
   private lastBuffer: ArrayBuffer | null = null;
   private themed: ((t: Theme) => void)[] = [];
   private pointers = new Map<number, { x: number; y: number }>();
-  private gesture: "view" | "orbit" | "pan" | "touch" | null = null;
+  private gesture: "view" | "orbit" | "pan" | "touch" | "point" | null = null;
+  private pointedAt = 0;
   private pinch = { dist: 0, x: 0, y: 0 };
   private prev: State | null = null;
   private unsubscribe: () => void;
@@ -155,6 +156,7 @@ export class Stage {
     });
     this.backdrop = new Mesh(screenTriangle(), this.backdropMat);
     this.backdrop.frustumCulled = false;
+    this.backdrop.userData.noPick = true;
     this.backdrop.renderOrder = -20;
     seenThrough(this.backdrop);
     this.scene.add(this.backdrop);
@@ -193,6 +195,7 @@ export class Stage {
     this.grid = new Mesh(new PlaneGeometry(6000, 6000), this.gridMat);
     this.grid.renderOrder = -10;
     this.grid.frustumCulled = false;
+    this.grid.userData.noPick = true;
     seenThrough(this.grid);
     this.scene.add(this.grid);
 
@@ -385,6 +388,48 @@ export class Stage {
     this.rig.to({ ...VIEWPOINTS[name] }, 0.7);
   }
 
+  /**
+   * The place on the model under a point of the screen: the nearest surface, else the
+   * table, else the plane through the camera's target that faces the camera.
+   */
+  pick(clientX: number, clientY: number): Vector3 | null {
+    const l = this.local(clientX, clientY);
+    const ray = this.ray(l.x, l.y);
+    this.raycaster.set(ray.origin, ray.direction);
+    let best: Vector3 | null = null;
+    let nearest = Infinity;
+    this.scene.traverseVisible((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh || mesh.userData.noPick || !mesh.geometry?.getAttribute("position")) return;
+      // The engine rewrites these buffers in place, so a bound kept from before may be stale.
+      mesh.geometry.boundingSphere = null;
+      try {
+        const hit = this.raycaster.intersectObject(mesh, false)[0];
+        if (hit && hit.distance < nearest) {
+          nearest = hit.distance;
+          best = hit.point;
+        }
+      } catch {
+        // A mesh that cannot be measured is simply not pointed at.
+      }
+    });
+    if (best) return best;
+    const table = new Plane(new Vector3(0, 0, 1), -this.grid.position.z);
+    const onTable = this.gridPlane === "xy" ? ray.intersectPlane(table, new Vector3()) : null;
+    if (onTable && onTable.distanceTo(this.rig.target) < this.rig.dist * 2) return onTable;
+    const facing = new Plane().setFromNormalAndCoplanarPoint(this.rig.camera.getWorldDirection(new Vector3()), this.rig.target);
+    return ray.intersectPlane(facing, new Vector3());
+  }
+
+  /** Point at what is under the finger, at most thirty times a second. */
+  private pointAt(e: PointerEvent) {
+    const now = performance.now();
+    if (now - this.pointedAt < 33) return;
+    this.pointedAt = now;
+    const p = this.pick(e.clientX, e.clientY);
+    if (p) actions.setUI({ point: [p.x, p.y, p.z] });
+  }
+
   /** The shorter side of the area the panels leave open, in CSS pixels. */
   private get open() {
     return Math.max(120, Math.min(this.width - this.insets.right, this.height - this.insets.bottom - this.insets.top));
@@ -519,13 +564,19 @@ export class Stage {
     if (this.pointers.size === 2) {
       // A second finger turns any gesture into camera control.
       this.active?.cancel?.();
+      if (this.gesture === "point") actions.setUI({ point: null });
       this.gesture = "touch";
       const [a, b] = [...this.pointers.values()];
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       return;
     }
     if (this.pointers.size > 2) return;
-    if (e.button === 1 || (e.button === 2 && e.shiftKey)) {
+    if (s.ui.pointing && e.button === 0) {
+      // Presenting with the pointer on: one finger points at the model instead of turning it.
+      this.gesture = "point";
+      this.pointedAt = 0;
+      this.pointAt(e);
+    } else if (e.button === 1 || (e.button === 2 && e.shiftKey)) {
       this.gesture = "pan";
     } else if (e.button === 2 || s.ui.tool === "orbit") {
       this.gesture = e.shiftKey ? "pan" : "orbit";
@@ -554,6 +605,9 @@ export class Stage {
       case "orbit":
         this.rig.orbit(dx, dy);
         break;
+      case "point":
+        this.pointAt(e);
+        break;
       case "pan":
         this.rig.pan(dx, dy, this.height);
         break;
@@ -578,6 +632,7 @@ export class Stage {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {}
     if (this.gesture === "view") this.active?.pointerUp?.(this.pointer(e), useStore.getState());
+    if (this.gesture === "point") actions.setUI({ point: null });
     if (this.gesture === "orbit" && this.pointers.size === 0) this.rig.release();
     if (this.pointers.size === 0) this.gesture = null;
     else if (this.gesture === "touch" && this.pointers.size === 1) this.gesture = "orbit";

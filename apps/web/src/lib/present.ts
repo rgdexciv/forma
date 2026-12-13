@@ -39,6 +39,8 @@ export type FromPresenter =
   | { t: "cam"; pose: CameraPose }
   /** Frame the model again, in 3D or flat. */
   | { t: "frame"; iso: boolean }
+  /** The place on the model the presenter is pointing at; null when the finger lifts. */
+  | { t: "point"; at: [number, number, number] | null }
   /** What is asked of the big screen itself: its camera, its look, a blank. */
   | { t: "screen"; set: ScreenSettings }
   /** Send me the workspace the big screen has now. */
@@ -131,6 +133,8 @@ export function readFromPresenter(raw: unknown, base: Picture): FromPresenter | 
     }
     case "frame":
       return { t: "frame", iso: m.iso === true };
+    case "point":
+      return { t: "point", at: Array.isArray(m.at) && m.at.length === 3 && m.at.every(fin) ? (m.at.map((v) => clamp(v, -1e5, 1e5, 0)) as [number, number, number]) : null };
     case "screen": {
       const r = rec(m.set);
       if (!r) return null;

@@ -27,6 +27,8 @@ export interface CanvasApi {
   follow(pose: CameraPose): void;
   /** Turn slowly by itself, radians a second; 0 stops. */
   turn(rate: number): void;
+  /** Where a point of the world is on the canvas, in CSS pixels. */
+  project(x: number, y: number, z: number): { x: number; y: number; behind: boolean };
 }
 
 let api: CanvasApi | null = null;

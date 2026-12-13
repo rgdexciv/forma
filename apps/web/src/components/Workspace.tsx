@@ -23,7 +23,7 @@ import { lesson } from "@/store/teach";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
 import { PhoneTabs } from "./Phone";
-import { PresentingChoice } from "./Presenting";
+import { PointerDot, PresentingChoice } from "./Presenting";
 import { layerReady, layersFor, toolsFor } from "./toolset";
 
 const VIEW_KEYS: Record<string, Viewpoint> = { "0": "iso", "1": "top", "2": "front", "3": "right", "4": "bottom" };
@@ -77,6 +77,7 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
             st.rig.turn(rate);
             st.invalidate();
           },
+          project: (x, y, z) => st.project(new Vector3(x, y, z)),
         });
         // Keep the model centred in the area the inspector leaves open.
         const panel = document.querySelector<HTMLElement>("[data-inspector]");
@@ -234,6 +235,7 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
           </span>
         </div>
       )}
+      {ready && <PointerDot />}
       {!stage && <Demonstration />}
       {!present && !stage && <ToolDock />}
       {!stage && <TopBar />}

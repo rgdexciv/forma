@@ -63,10 +63,12 @@ export class GroundShadow {
     });
     this.caster = new Mesh(geometry, this.flat);
     this.caster.frustumCulled = false;
+    this.caster.userData.noPick = true;
     this.casters.add(this.caster);
     this.blur = new ShaderMaterial({ vertexShader: blurVertex, fragmentShader: blurFragment, depthTest: false, depthWrite: false, blending: NoBlending, uniforms: { uMap: { value: null }, uStep: { value: new Vector2() } } });
     const tri = new Mesh(screenTriangle(), this.blur);
     tri.frustumCulled = false;
+    tri.userData.noPick = true;
     this.screen.add(tri);
     this.table = new ShaderMaterial({
       vertexShader: tableVertex,
@@ -77,6 +79,7 @@ export class GroundShadow {
     });
     this.mesh = new Mesh(new PlaneGeometry(2, 2), this.table);
     this.mesh.frustumCulled = false;
+    this.mesh.userData.noPick = true;
   }
 
   theme(t: Theme) {

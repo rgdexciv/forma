@@ -192,6 +192,10 @@ export interface UI {
   hold: boolean;
   /** On the big screen: blanked by the presenter. */
   blank: boolean;
+  /** On the presenting device: a finger on the model points instead of turning it. */
+  pointing: boolean;
+  /** The place on the model being pointed at, on both devices. */
+  point: [number, number, number] | null;
   prefs: Prefs;
   /** The cutting plane on the Shapes bench: height as a fraction of the shape, tilt and turn in degrees. */
   cut: { z: number; tilt: number; yaw: number };
@@ -269,6 +273,8 @@ const initialUI: UI = {
   screenSet: DEFAULT_SCREEN,
   hold: false,
   blank: false,
+  pointing: false,
+  point: null,
   prefs: DEFAULT_PREFS,
   cut: { z: 0.5, tilt: 0, yaw: 0 },
   gridMenu: false,

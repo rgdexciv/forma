@@ -4,7 +4,8 @@
 // to the big screen stands, and the one question asked on connecting.
 
 import { MonitorUp, Smartphone } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { canvas } from "@/store/bus";
 import { presenter } from "@/store/present";
 import { useStore, type PresentStatus } from "@/store/store";
 import { useDismiss } from "./ui";
@@ -73,6 +74,32 @@ export function PresentingChip() {
       )}
     </div>
   );
+}
+
+/**
+ * The presenter's pointer: a dot on the place of the model being pointed at. It is a point
+ * of the model, not of the screen, so it sits on the same spot whatever each camera shows.
+ */
+export function PointerDot() {
+  const point = useStore((s) => s.ui.point);
+  const dot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!point) return;
+    let raf = 0;
+    // The camera may be moving under it: place it again every frame.
+    const place = () => {
+      const p = canvas()?.project(point[0], point[1], point[2]);
+      if (dot.current && p) {
+        dot.current.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+        dot.current.style.visibility = p.behind ? "hidden" : "visible";
+      }
+      raf = requestAnimationFrame(place);
+    };
+    place();
+    return () => cancelAnimationFrame(raf);
+  }, [point]);
+  if (!point) return null;
+  return <div ref={dot} className="pointer-dot" data-testid="pointer-dot" aria-hidden="true" />;
 }
 
 /** Asked once, when both devices hold a workspace: whose goes on the big screen. */

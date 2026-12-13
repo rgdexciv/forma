@@ -5,7 +5,7 @@
 // which a wide screen keeps beside the view cube, ride at the top of the model's
 // sheet.
 
-import { Box, ListOrdered, MonitorOff, MonitorUp, Pause, Shapes } from "lucide-react";
+import { Box, ListOrdered, MonitorOff, MonitorUp, Pause, Shapes, Target } from "lucide-react";
 import { useEffect, useState } from "react";
 import { canvas, emit, type Viewpoint } from "@/store/bus";
 import { actions, useStore, type ScreenSettings, type UI } from "@/store/store";
@@ -146,21 +146,32 @@ function ScreenControls() {
   const set = useStore((s) => s.ui.screenSet);
   const hold = useStore((s) => s.ui.hold);
   const hide = useStore((s) => s.ui.hideAnswers);
+  const pointing = useStore((s) => s.ui.pointing);
   const ask = (patch: Partial<ScreenSettings>) => actions.setUI({ screenSet: { ...set, ...patch } });
   return (
     <>
-      <div className="mt-3 grid grid-cols-2 gap-1.5">
-        <button type="button" className={`btn ${hold ? "btn-amber" : ""}`} aria-pressed={hold} data-testid="screen-hold" onClick={() => actions.setUI({ hold: !hold })}>
+      <div className="mt-3 grid grid-cols-3 gap-1.5">
+        <button type="button" className={`btn !px-2 ${pointing ? "btn-amber" : ""}`} aria-pressed={pointing} data-testid="screen-point" onClick={() => actions.setUI({ pointing: !pointing, point: null })}>
+          <Target size={16} strokeWidth={1.75} />
+          Pointer
+        </button>
+        <button type="button" className={`btn !px-2 ${hold ? "btn-amber" : ""}`} aria-pressed={hold} data-testid="screen-hold" onClick={() => actions.setUI({ hold: !hold })}>
           <Pause size={16} strokeWidth={1.75} />
           {hold ? "On hold" : "Hold"}
         </button>
-        <button type="button" className={`btn ${set.blank ? "btn-primary" : ""}`} aria-pressed={set.blank} data-testid="screen-blank" onClick={() => ask({ blank: !set.blank })}>
+        <button type="button" className={`btn !px-2 ${set.blank ? "btn-primary" : ""}`} aria-pressed={set.blank} data-testid="screen-blank" onClick={() => ask({ blank: !set.blank })}>
           <MonitorOff size={16} strokeWidth={1.75} />
           {set.blank ? "Blanked" : "Blank"}
         </button>
       </div>
       <p className="mt-1.5 text-ink-2 [text-wrap:pretty]" role="status">
-        {hold ? "The big screen keeps what it has. Let go, and it catches up in one step." : set.blank ? "The big screen is dark: every eye on you." : "Hold freezes the big screen while you set up the next thing."}
+        {pointing
+          ? "Touch the model: a dot shows on that spot on the big screen. Two fingers still turn it."
+          : hold
+            ? "The big screen keeps what it has. Let go, and it catches up in one step."
+            : set.blank
+              ? "The big screen is dark: every eye on you."
+              : "Pointer puts a dot where you touch the model. Hold freezes the big screen while you set up the next thing."}
       </p>
       <Label>The big screen&apos;s camera</Label>
       <Segmented size="sm" label="The big screen's camera" value={set.camera} options={CAMERAS} onChange={(camera) => ask({ camera })} />

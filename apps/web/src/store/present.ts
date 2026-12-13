@@ -115,6 +115,7 @@ export const screen = {
     /** The step the presenter is on. It can arrive before the steps themselves do. */
     let at = get().scene.lesson.at;
     const lessonNow = () => ({ steps, at: Math.min(at, steps.length - 1) });
+    let pointTimer: ReturnType<typeof setTimeout> | undefined;
     /** What the presenter asks of this screen itself, and the style its own device draws in. */
     let wants = DEFAULT_SCREEN;
     let theirStyle = get().ui.style;
@@ -137,7 +138,8 @@ export const screen = {
       canvas()?.turn(0);
       if (get().ui.theme !== before.theme) actions.setTheme(before.theme);
       if (get().ui.present !== before.present) actions.setPresent(before.present);
-      actions.setUI({ stage: before.stage, blank: false, style: before.style });
+      clearTimeout(pointTimer);
+      actions.setUI({ stage: before.stage, blank: false, style: before.style, point: null });
       if (!mine.cancelled) remoteStatus({ status: "waiting", devices: 0 });
     };
     const showPicture = (p: Picture) => {
@@ -235,6 +237,11 @@ export const screen = {
               return actions.setUI({ frameRev: get().ui.frameRev + 1, frameIso: m.iso });
             case "screen":
               return showScreen(m.set);
+            case "point":
+              clearTimeout(pointTimer);
+              // A pointer whose phone goes quiet does not stay on the screen.
+              if (m.at) pointTimer = setTimeout(() => actions.setUI({ point: null }), 4000);
+              return actions.setUI({ point: m.at });
             case "pull":
               return send(ch, { t: "scene", scene: get().scene });
           }
@@ -380,6 +387,22 @@ export const presenter = {
       // Only the newest pose counts, so it may overtake or be dropped. A forced one goes in order instead.
       send(ch, { t: "cam", pose }, !force);
     };
+    let pointAt = 0;
+    let pointTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Where the presenter points: paced like the camera, and its end sent at once. */
+    const sendPoint = () => {
+      clearTimeout(pointTimer);
+      pointTimer = undefined;
+      const at = get().ui.point;
+      if (!at) return send(ch, { t: "point", at: null });
+      const wait = pace(carrier).cam - (performance.now() - pointAt);
+      if (wait > 0) {
+        pointTimer = setTimeout(sendPoint, wait);
+        return;
+      }
+      pointAt = performance.now();
+      send(ch, { t: "point", at }, true);
+    };
     /** Send the whole workspace: on starting, and again after any reconnection. */
     const syncAll = () => {
       sent = { scene: "", picture: "", cam: "", screen: "" };
@@ -407,8 +430,11 @@ export const presenter = {
       live = false;
       unsubscribe();
       clearInterval(camTimer);
+      clearInterval(pointBeat);
       clearTimeout(sceneTimer);
       clearTimeout(lessonTimer);
+      clearTimeout(pointTimer);
+      actions.setUI({ hold: false, pointing: false, point: null });
     };
 
     const unsubscribe = useStore.subscribe((s, prev) => {
@@ -433,11 +459,17 @@ export const presenter = {
             sendCam(true);
           }
         }
+        if (s.ui.point !== prev.ui.point) sendPoint();
         sendPicture();
         if (s.ui.frameRev !== prev.ui.frameRev && !held()) send(ch, { t: "frame", iso: s.ui.frameIso });
       }
     });
     const camTimer = setInterval(() => live && sendCam(), 33);
+    // A finger held still sends nothing new: say it again, so the big screen keeps the dot.
+    const pointBeat = setInterval(() => {
+      const at = get().ui.point;
+      if (live && at) send(ch, { t: "point", at }, true);
+    }, 1500);
 
     const hangUp = await connect(pairing, {
       onOpen: (c) => {

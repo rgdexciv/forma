@@ -929,6 +929,20 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   await ask({ blank: false, style: "same" });
   await expect(tid(page, "blank")).toHaveCount(0);
   await expect.poll(() => state<string>(page, "s.ui.style")).toBe("clay");
+  // The pointer: a finger on the phone's model puts a dot on that spot of the model on the big screen.
+  await phone.evaluate(() => window.__forma.actions.setUI({ pointing: true }));
+  // A spot on the top face, clear of the handle at its centre.
+  const top = await project(phone, 1, 0.6, 8);
+  await phone.mouse.move(top.x, top.y);
+  await phone.mouse.down();
+  await expect.poll(() => state<number[] | null>(page, "s.ui.point")).not.toBeNull();
+  const at = (await state<number[]>(page, "s.ui.point"))!;
+  expect(at[2]).toBeCloseTo(8, 1);
+  expect(Math.hypot(at[0] - 1, at[1] - 0.6)).toBeLessThan(0.3);
+  await expect(tid(page, "pointer-dot")).toBeAttached();
+  await phone.mouse.up();
+  await expect.poll(() => state<number[] | null>(page, "s.ui.point")).toBeNull();
+  await phone.evaluate(() => window.__forma.actions.setUI({ pointing: false }));
 
   // Another bench, and a lesson built on the phone.
   await phone.evaluate(() => window.__forma.shape(window.__forma.findShape("Klein bottle")));
