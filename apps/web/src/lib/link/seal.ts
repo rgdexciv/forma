@@ -3,7 +3,7 @@
 // fragment (which a browser never sends to any server). The relay topic is derived from the
 // same secret with a different label, so it reveals nothing about the key.
 
-import { toBase64Url, utf8 } from "./bytes";
+import { fromBase64Url, toBase64Url, utf8 } from "./bytes";
 
 /** "r": remote to stage. "s": stage to remote. */
 export type Direction = "r" | "s";
@@ -42,13 +42,39 @@ export async function seal(keys: Keys, dir: Direction, plain: Uint8Array): Promi
   return out;
 }
 
-// Every phone holds the shared key, so the stage also signs what it says, with a
-// private key only it holds; its public half travels in the QR code. A phone that
-// scanned the code can steer the stage, but cannot pose as it to another phone.
+// Every device holds the shared key, so each one also signs what it says, with a
+// private key only it holds. The stage's public half travels in the QR code; a
+// phone sends its own in its first hello. A phone that scanned the code can take
+// part, but cannot pose as the stage or as another phone.
 
 const ECDSA = { name: "ECDSA", hash: "SHA-256" } as const;
+const P256 = { name: "ECDSA", namedCurve: "P-256" } as const;
 /** A P-256 signature from WebCrypto: r and s, 32 bytes each. */
 const SIG = 64;
+/** An uncompressed P-256 point, 65 bytes, in base64url. */
+export const PUB = /^[A-Za-z0-9_-]{87}$/;
+
+/** A device's signing key and the public half others check it with. */
+export interface Signer {
+  sign: CryptoKey;
+  pub: string;
+}
+
+/** A fresh key pair. The private key cannot be exported; it lives and dies with this page. */
+export async function newSigner(): Promise<Signer> {
+  const pair = await crypto.subtle.generateKey(P256, false, ["sign", "verify"]);
+  return { sign: pair.privateKey, pub: toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))) };
+}
+
+/** The key that checks a device's signatures, or null when `pub` is not a public key. */
+export async function importVerifier(pub: unknown): Promise<CryptoKey | null> {
+  if (typeof pub !== "string" || !PUB.test(pub)) return null;
+  try {
+    return await crypto.subtle.importKey("raw", fromBase64Url(pub) as BufferSource, P256, false, ["verify"]);
+  } catch {
+    return null;
+  }
+}
 
 /** The sealed frame followed by its signature. */
 export async function sign(key: CryptoKey, sealed: Uint8Array): Promise<Uint8Array> {
@@ -59,14 +85,18 @@ export async function sign(key: CryptoKey, sealed: Uint8Array): Promise<Uint8Arr
   return out;
 }
 
-/** The sealed frame, or null when the stage did not sign it. */
-export async function verify(key: CryptoKey, bytes: Uint8Array): Promise<Uint8Array | null> {
+/** Split a signed frame into the sealed part and its signature; null when it is too short to be one. */
+export function unsigned(bytes: Uint8Array): { sealed: Uint8Array; sig: Uint8Array } | null {
   if (bytes.length < SIG + 12 + 16) return null;
-  const sealed = bytes.subarray(0, bytes.length - SIG);
+  return { sealed: bytes.subarray(0, bytes.length - SIG), sig: bytes.subarray(bytes.length - SIG) };
+}
+
+/** True when `key`'s owner signed this sealed frame. */
+export async function verify(key: CryptoKey, sealed: Uint8Array, sig: Uint8Array): Promise<boolean> {
   try {
-    return (await crypto.subtle.verify(ECDSA, key, bytes.subarray(bytes.length - SIG) as BufferSource, sealed as BufferSource)) ? sealed : null;
+    return await crypto.subtle.verify(ECDSA, key, sig as BufferSource, sealed as BufferSource);
   } catch {
-    return null;
+    return false;
   }
 }
 
