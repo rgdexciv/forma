@@ -106,6 +106,21 @@ export interface RemoteStatus {
   asking: { name: string } | null;
 }
 
+/** What the presenting device asks of the big screen itself, beyond showing its workspace. */
+export interface ScreenSettings {
+  /** The big screen's camera follows the presenter's, keeps its own view, or turns slowly by itself. */
+  camera: "follow" | "free" | "turn";
+  /** Nothing on the big screen: every eye on the presenter. */
+  blank: boolean;
+  theme: "keep" | "light" | "dark";
+  /** Larger type and stronger contrast, for the back row. */
+  large: boolean;
+  /** How the big screen draws the model, when it should differ from the presenter's device. */
+  style: "same" | "glass" | "clay" | "xray";
+}
+
+export const DEFAULT_SCREEN: ScreenSettings = { camera: "follow", blank: false, theme: "keep", large: false, style: "same" };
+
 /** Presenting from this device: its workspace is what a big screen shows. */
 export interface PresentStatus {
   /** "choose": both devices hold a workspace and this one is asked which to show. */
@@ -171,6 +186,12 @@ export interface UI {
   sheet: boolean;
   remote: RemoteStatus;
   presenting: PresentStatus;
+  /** On the presenting device: what it asks of the big screen. */
+  screenSet: ScreenSettings;
+  /** On the presenting device: the big screen keeps what it has while the next thing is set up. */
+  hold: boolean;
+  /** On the big screen: blanked by the presenter. */
+  blank: boolean;
   prefs: Prefs;
   /** The cutting plane on the Shapes bench: height as a fraction of the shape, tilt and turn in degrees. */
   cut: { z: number; tilt: number; yaw: number };
@@ -245,6 +266,9 @@ const initialUI: UI = {
   sheet: true,
   remote: { status: "off", link: null, devices: 0, error: null, asking: null },
   presenting: { status: "off", carrier: "none", error: null, offer: null },
+  screenSet: DEFAULT_SCREEN,
+  hold: false,
+  blank: false,
   prefs: DEFAULT_PREFS,
   cut: { z: 0.5, tilt: 0, yaw: 0 },
   gridMenu: false,

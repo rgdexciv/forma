@@ -187,6 +187,7 @@ export function StageCaption() {
   const metrics = useStore((s) => s.metrics);
   const shape = useStore((s) => s.shape);
   const devices = useStore((s) => s.ui.remote.devices);
+  const blank = useStore((s) => s.ui.blank);
   const { steps, at } = scene.lesson;
   const step = at >= 0 ? steps[at] : undefined;
   const unit = scene.solid.unit;
@@ -203,6 +204,15 @@ export function StageCaption() {
             .slice(0, 3)
             .map((f) => ({ label: f.label, value: factNumber(f.value!, f.unit), unit: f.unit === "area" ? "units²" : f.unit === "vol" ? "units³" : f.unit === "len" ? "units" : f.unit === "deg" ? "°" : "" }))
         : [];
+  // Blanked by the presenter: nothing but the way to take control back, kept dim.
+  if (blank)
+    return (
+      <div className="absolute inset-0 z-[25] bg-black" data-testid="blank">
+        <button type="button" className="absolute right-4 top-4 cursor-pointer rounded-[10px] px-3 py-1.5 font-medium text-white/40 transition-colors duration-150 hover:text-white/80" data-testid="take-back" onClick={() => screen.takeBack()}>
+          Take back control
+        </button>
+      </div>
+    );
   return (
     <>
       <div className="pointer-events-none absolute bottom-8 left-8 z-20 max-w-[min(46rem,calc(100vw-4rem))]" data-testid="stage-caption">

@@ -902,6 +902,34 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   await expect.poll(() => page.evaluate(() => window.__forma.pose().az)).toBeCloseTo(turned, 2);
   expect(Math.abs(turned - before)).toBeGreaterThan(0.3);
 
+  // What the phone asks of the big screen itself. A hold: the screen keeps what it has, then catches up in one step.
+  const ask = (set: object) => phone.evaluate((x) => window.__forma.actions.setUI({ screenSet: { ...window.__forma.store.getState().ui.screenSet, ...x } }), set);
+  await phone.evaluate(() => window.__forma.actions.setUI({ hold: true }));
+  await phone.evaluate(() => window.__forma.actions.setMeasure("height", 8, { label: "Set height" }));
+  await page.waitForTimeout(1500);
+  expect(await state<number>(page, "s.scene.solid.height")).toBe(7);
+  await phone.evaluate(() => window.__forma.actions.setUI({ hold: false }));
+  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(8);
+  // Its camera can stay put while the phone looks elsewhere, and takes up the phone's view when asked to follow again.
+  await ask({ camera: "free" });
+  await phone.evaluate(() => window.__forma.orbit(150, 0));
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.__forma.pose().az)).toBeCloseTo(turned, 2);
+  await ask({ camera: "follow" });
+  const round = await phone.evaluate(() => window.__forma.pose().az);
+  await expect.poll(() => page.evaluate(() => window.__forma.pose().az)).toBeCloseTo(round, 2);
+  // Its look: a style and canvas of its own, a blank.
+  await ask({ style: "xray", theme: "dark", large: true });
+  await expect.poll(() => state<string>(page, "s.ui.style")).toBe("xray");
+  expect(await state<string>(phone, "s.ui.style")).toBe("clay");
+  expect(await state<string>(page, "s.ui.theme")).toBe("dark");
+  expect(await state<boolean>(page, "s.ui.present")).toBe(true);
+  await ask({ blank: true });
+  await expect(tid(page, "blank")).toBeVisible();
+  await ask({ blank: false, style: "same" });
+  await expect(tid(page, "blank")).toHaveCount(0);
+  await expect.poll(() => state<string>(page, "s.ui.style")).toBe("clay");
+
   // Another bench, and a lesson built on the phone.
   await phone.evaluate(() => window.__forma.shape(window.__forma.findShape("Klein bottle")));
   await expect.poll(() => state<string>(page, "s.scene.mode")).toBe("shapes");
@@ -928,6 +956,9 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   expect(await state<boolean>(page, "s.ui.stage")).toBe(false);
   expect(await state<string>(page, "s.scene.id")).toBe(id);
   expect(await state<string>(page, "s.ui.remote.status")).toBe("waiting");
+  // The screen's own look comes back.
+  expect(await state<string>(page, "s.ui.theme")).toBe("light");
+  expect(await state<boolean>(page, "s.ui.present")).toBe(false);
 
   // A phone with nothing of its own takes the big screen's workspace without being asked which.
   // It was taken off the list, so the big screen asks about it again.

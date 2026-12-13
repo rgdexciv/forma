@@ -49,6 +49,8 @@ export class Rig {
   /** Zoom still to be spent, as a logarithm, about a fixed world point. */
   private pending = 0;
   private anchor: Vector3 | null = null;
+  /** Turning by itself, radians a second about the vertical; 0 is still. */
+  private drift = 0;
   /** A pose another screen is showing, eased toward a little every frame. */
   private chase: { az: number; polar: number; dist: number; x: number; y: number; z: number } | null = null;
 
@@ -88,6 +90,11 @@ export class Rig {
   /** The distance at which one CSS pixel covers `wpp` world units. */
   distFor(wpp: number, viewportHeight: number) {
     return (wpp * Math.max(1, viewportHeight)) / (2 * HALF_TAN);
+  }
+
+  /** Turn slowly round the model without a hand on it: a display that shows every side. */
+  turn(rate: number) {
+    this.drift = reducedMotion() ? 0 : rate;
   }
 
   /**
@@ -171,7 +178,8 @@ export class Rig {
 
   /** Advance momentum and zoom. Called once a frame. */
   step(dt: number) {
-    if (!this.spin.free && this.pending === 0 && !this.chase) return;
+    if (!this.spin.free && this.pending === 0 && !this.chase && this.drift === 0) return;
+    this.az += this.drift * dt;
     if (this.chase) {
       const c = this.chase;
       const k = 1 - Math.exp(-dt * 16);
@@ -272,6 +280,6 @@ export class Rig {
 
   /** True from the moment a glide is asked for until it ends or is cut short. */
   get moving() {
-    return this.busy || this.spin.free || this.pending !== 0 || this.chase !== null;
+    return this.busy || this.spin.free || this.pending !== 0 || this.chase !== null || this.drift !== 0;
   }
 }

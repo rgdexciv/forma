@@ -9,7 +9,7 @@
 import type { CameraPose } from "@/store/bus";
 import { MEASURES } from "@/store/measures";
 import { normalizeScene, type LessonStep, type MeasureId, type Scene } from "@/store/scene";
-import type { Layer, UI } from "@/store/store";
+import type { Layer, ScreenSettings, UI } from "@/store/store";
 
 /** The settings that change how the model is drawn, as opposed to what it is. */
 export type Picture = Pick<UI, "style" | "parallel" | "layers" | "matrixK" | "hyper" | "hyperSpin" | "shapePlaying" | "fieldPlaying" | "cut" | "hideAnswers" | "hot">;
@@ -39,6 +39,8 @@ export type FromPresenter =
   | { t: "cam"; pose: CameraPose }
   /** Frame the model again, in 3D or flat. */
   | { t: "frame"; iso: boolean }
+  /** What is asked of the big screen itself: its camera, its look, a blank. */
+  | { t: "screen"; set: ScreenSettings }
   /** Send me the workspace the big screen has now. */
   | { t: "pull" };
 
@@ -129,6 +131,20 @@ export function readFromPresenter(raw: unknown, base: Picture): FromPresenter | 
     }
     case "frame":
       return { t: "frame", iso: m.iso === true };
+    case "screen": {
+      const r = rec(m.set);
+      if (!r) return null;
+      return {
+        t: "screen",
+        set: {
+          camera: r.camera === "free" || r.camera === "turn" ? r.camera : "follow",
+          blank: r.blank === true,
+          theme: r.theme === "light" || r.theme === "dark" ? r.theme : "keep",
+          large: r.large === true,
+          style: r.style === "glass" || r.style === "clay" || r.style === "xray" ? r.style : "same",
+        },
+      };
+    }
     case "pull":
       return { t: "pull" };
     default:

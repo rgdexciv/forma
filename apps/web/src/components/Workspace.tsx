@@ -73,6 +73,10 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
           snapshot: (clear) => st.snapshot(clear),
           pose: () => st.pose(),
           follow: (p) => st.follow(p),
+          turn: (rate) => {
+            st.rig.turn(rate);
+            st.invalidate();
+          },
         });
         // Keep the model centred in the area the inspector leaves open.
         const panel = document.querySelector<HTMLElement>("[data-inspector]");

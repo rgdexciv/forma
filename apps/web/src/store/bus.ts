@@ -25,6 +25,8 @@ export interface CanvasApi {
   pose(): CameraPose;
   /** Ease toward a camera another screen is showing. */
   follow(pose: CameraPose): void;
+  /** Turn slowly by itself, radians a second; 0 stops. */
+  turn(rate: number): void;
 }
 
 let api: CanvasApi | null = null;

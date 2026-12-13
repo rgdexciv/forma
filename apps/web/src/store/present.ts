@@ -16,7 +16,7 @@ import { pictureOf, readFromPresenter, readFromScreen, type FromPresenter, type 
 import { connect, listen, newPairing, pairingLink, sameKey, type Carrier, type Channel, type Pairing, type StagePairing, type Via } from "@/lib/remote";
 import { canvas } from "./bus";
 import { newScene, type LessonStep, type Scene, type StepScene } from "./scene";
-import { actions, useStore, type PresentStatus, type RemoteStatus } from "./store";
+import { actions, DEFAULT_SCREEN, useStore, type PresentStatus, type RemoteStatus, type ScreenSettings } from "./store";
 import { BENCH, blend, lesson } from "./teach";
 
 const get = useStore.getState;
@@ -73,10 +73,8 @@ function showScene(next: Scene) {
   });
 }
 
-function showPicture(p: Picture) {
-  if (p.hideAnswers !== get().ui.hideAnswers) actions.setHideAnswers(p.hideAnswers);
-  actions.setUI(p);
-}
+/** How fast the big screen turns the model when asked to show every side, radians a second. */
+const TURN = 0.22;
 
 interface ScreenSession {
   stop: () => void;
@@ -117,10 +115,16 @@ export const screen = {
     /** The step the presenter is on. It can arrive before the steps themselves do. */
     let at = get().scene.lesson.at;
     const lessonNow = () => ({ steps, at: Math.min(at, steps.length - 1) });
-    /** Whether the clean stage was already on before a phone took over. */
-    let stageBefore = false;
+    /** What the presenter asks of this screen itself, and the style its own device draws in. */
+    let wants = DEFAULT_SCREEN;
+    let theirStyle = get().ui.style;
+    /** This screen's own settings from before a phone took over, put back when it leaves. */
+    let before = { stage: false, theme: get().ui.theme, present: false, style: get().ui.style };
     const enter = () => {
-      stageBefore = get().ui.stage;
+      const { ui } = get();
+      before = { stage: ui.stage, theme: ui.theme, present: ui.present, style: ui.style };
+      wants = DEFAULT_SCREEN;
+      theirStyle = ui.style;
       actions.setUI({ stage: true, teach: false, atlas: false, library: false, palette: false });
       remoteStatus({ status: "connected", devices: 1, error: null });
     };
@@ -128,10 +132,26 @@ export const screen = {
       glide?.kill();
       glide = null;
       mine.presenter = null;
-      // What the phone left on show is this screen's workspace now.
+      // What the phone left on show is this screen's workspace now; the screen's own look comes back.
       actions.rebase();
-      actions.setUI({ stage: stageBefore });
+      canvas()?.turn(0);
+      if (get().ui.theme !== before.theme) actions.setTheme(before.theme);
+      if (get().ui.present !== before.present) actions.setPresent(before.present);
+      actions.setUI({ stage: before.stage, blank: false, style: before.style });
       if (!mine.cancelled) remoteStatus({ status: "waiting", devices: 0 });
+    };
+    const showPicture = (p: Picture) => {
+      theirStyle = p.style;
+      if (p.hideAnswers !== get().ui.hideAnswers) actions.setHideAnswers(p.hideAnswers);
+      // The big screen can be asked to draw in a style of its own (glass here, something lighter on the phone).
+      actions.setUI({ ...p, style: wants.style === "same" ? p.style : wants.style });
+    };
+    const showScreen = (set: ScreenSettings) => {
+      wants = set;
+      canvas()?.turn(set.camera === "turn" ? TURN : 0);
+      if (set.theme !== "keep" && set.theme !== get().ui.theme) actions.setTheme(set.theme);
+      if (set.large !== get().ui.present) actions.setPresent(set.large);
+      actions.setUI({ blank: set.blank, style: set.style === "same" ? theirStyle : set.style });
     };
     const ready = (): FromScreen => {
       const { scene } = get();
@@ -209,9 +229,12 @@ export const screen = {
             case "picture":
               return showPicture(m.picture);
             case "cam":
-              return canvas()?.follow(m.pose);
+              // Only when asked to follow: otherwise this screen keeps its own view, or turns by itself.
+              return wants.camera === "follow" ? canvas()?.follow(m.pose) : undefined;
             case "frame":
               return actions.setUI({ frameRev: get().ui.frameRev + 1, frameIso: m.iso });
+            case "screen":
+              return showScreen(m.set);
             case "pull":
               return send(ch, { t: "scene", scene: get().scene });
           }
@@ -303,18 +326,31 @@ export const presenter = {
     let live = false;
     let pulling = false;
     let carrier: Carrier = "none";
-    let sent = { scene: "", picture: "", cam: "" };
+    let sent = { scene: "", picture: "", cam: "", screen: "" };
     let sceneAt = 0;
     let camAt = 0;
     let sceneTimer: ReturnType<typeof setTimeout> | undefined;
     let lessonTimer: ReturnType<typeof setTimeout> | undefined;
 
     presentStatus({ status: "connecting", carrier: "none", error: null, offer: null });
+    // A new session starts in the open: not on hold, and not blanked.
+    actions.setUI({ hold: false, screenSet: { ...get().ui.screenSet, blank: false } });
 
-    const sendLesson = () => send(ch, { t: "lesson", steps: get().scene.lesson.steps });
+    /** On hold the big screen keeps what it has: nothing of the workspace is sent until the hold is let go. */
+    const held = () => get().ui.hold;
+    const sendLesson = () => !held() && send(ch, { t: "lesson", steps: get().scene.lesson.steps });
+    /** What is asked of the big screen itself goes at once, hold or not. */
+    const sendScreen = () => {
+      const set = get().ui.screenSet;
+      const text = JSON.stringify(set);
+      if (text === sent.screen) return;
+      sent.screen = text;
+      send(ch, { t: "screen", set });
+    };
     const sendScene = () => {
       clearTimeout(sceneTimer);
       sceneTimer = undefined;
+      if (held()) return;
       sceneAt = performance.now();
       const { scene } = get();
       // The lesson's steps travel on their own, only when they change.
@@ -325,6 +361,7 @@ export const presenter = {
       send(ch, { t: "scene", scene: body as unknown as Scene, at: scene.lesson.at });
     };
     const sendPicture = () => {
+      if (held()) return;
       const picture = pictureOf(get().ui);
       const text = JSON.stringify(picture);
       if (text === sent.picture) return;
@@ -333,19 +370,20 @@ export const presenter = {
     };
     const sendCam = (force = false) => {
       const now = performance.now();
-      if (!force && now - camAt < pace(carrier).cam) return;
+      if (held() || (!force && now - camAt < pace(carrier).cam)) return;
       const pose = canvas()?.pose();
       if (!pose) return;
       const text = [pose.az, pose.polar, pose.x, pose.y, pose.z, pose.span].map((v) => v.toFixed(4)).join();
       if (text === sent.cam) return;
       sent.cam = text;
       camAt = now;
-      // Only the newest pose counts, so it may overtake or be dropped.
-      send(ch, { t: "cam", pose }, true);
+      // Only the newest pose counts, so it may overtake or be dropped. A forced one goes in order instead.
+      send(ch, { t: "cam", pose }, !force);
     };
     /** Send the whole workspace: on starting, and again after any reconnection. */
     const syncAll = () => {
-      sent = { scene: "", picture: "", cam: "" };
+      sent = { scene: "", picture: "", cam: "", screen: "" };
+      sendScreen();
       sendLesson();
       sendScene();
       sendPicture();
@@ -384,8 +422,19 @@ export const presenter = {
         if (!sceneTimer) sceneTimer = setTimeout(sendScene, Math.max(0, pace(carrier).scene - (performance.now() - sceneAt)));
       }
       if (s.ui !== prev.ui) {
+        // Let go of a hold: the big screen catches up in one step.
+        if (prev.ui.hold && !s.ui.hold) return syncAll();
+        if (s.ui.screenSet !== prev.ui.screenSet) {
+          sendScreen();
+          // Asked to follow again: the big screen takes up this view straight away.
+          if (s.ui.screenSet.camera === "follow" && prev.ui.screenSet.camera !== "follow") {
+            // In order, after the request to follow, and even if this pose was sent before (and ignored).
+            sent.cam = "";
+            sendCam(true);
+          }
+        }
         sendPicture();
-        if (s.ui.frameRev !== prev.ui.frameRev) send(ch, { t: "frame", iso: s.ui.frameIso });
+        if (s.ui.frameRev !== prev.ui.frameRev && !held()) send(ch, { t: "frame", iso: s.ui.frameIso });
       }
     });
     const camTimer = setInterval(() => live && sendCam(), 33);

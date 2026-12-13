@@ -5,14 +5,14 @@
 // which a wide screen keeps beside the view cube, ride at the top of the model's
 // sheet.
 
-import { Box, ListOrdered, MonitorUp, Shapes } from "lucide-react";
+import { Box, ListOrdered, MonitorOff, MonitorUp, Pause, Shapes } from "lucide-react";
 import { useEffect, useState } from "react";
 import { canvas, emit, type Viewpoint } from "@/store/bus";
-import { actions, useStore, type UI } from "@/store/store";
+import { actions, useStore, type ScreenSettings, type UI } from "@/store/store";
 import * as I from "./icons";
 import { about, leave } from "./Presenting";
 import { LessonSteps } from "./Teach";
-import { IconButton, Toggle } from "./ui";
+import { IconButton, Segmented, Toggle } from "./ui";
 
 /** True on a screen narrow enough for the phone layout. */
 export function usePhone(): boolean {
@@ -122,10 +122,63 @@ export function LessonSheet() {
   );
 }
 
+const CAMERAS: { value: ScreenSettings["camera"]; label: string }[] = [
+  { value: "follow", label: "Follows me" },
+  { value: "free", label: "Stays put" },
+  { value: "turn", label: "Turns" },
+];
+const STYLES: { value: ScreenSettings["style"]; label: string }[] = [
+  { value: "same", label: "As here" },
+  { value: "glass", label: "Glass" },
+  { value: "clay", label: "Clay" },
+  { value: "xray", label: "X-ray" },
+];
+const THEMES: { value: ScreenSettings["theme"]; label: string }[] = [
+  { value: "keep", label: "Its own" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+const Label = ({ children }: { children: string }) => <h3 className="mb-1 mt-3 text-[0.82rem] font-medium text-ink-3">{children}</h3>;
+
+/** What the class sees, beyond the workspace itself: a hold, a blank, the big screen's camera and its look. */
+function ScreenControls() {
+  const set = useStore((s) => s.ui.screenSet);
+  const hold = useStore((s) => s.ui.hold);
+  const hide = useStore((s) => s.ui.hideAnswers);
+  const ask = (patch: Partial<ScreenSettings>) => actions.setUI({ screenSet: { ...set, ...patch } });
+  return (
+    <>
+      <div className="mt-3 grid grid-cols-2 gap-1.5">
+        <button type="button" className={`btn ${hold ? "btn-amber" : ""}`} aria-pressed={hold} data-testid="screen-hold" onClick={() => actions.setUI({ hold: !hold })}>
+          <Pause size={16} strokeWidth={1.75} />
+          {hold ? "On hold" : "Hold"}
+        </button>
+        <button type="button" className={`btn ${set.blank ? "btn-primary" : ""}`} aria-pressed={set.blank} data-testid="screen-blank" onClick={() => ask({ blank: !set.blank })}>
+          <MonitorOff size={16} strokeWidth={1.75} />
+          {set.blank ? "Blanked" : "Blank"}
+        </button>
+      </div>
+      <p className="mt-1.5 text-ink-2 [text-wrap:pretty]" role="status">
+        {hold ? "The big screen keeps what it has. Let go, and it catches up in one step." : set.blank ? "The big screen is dark: every eye on you." : "Hold freezes the big screen while you set up the next thing."}
+      </p>
+      <Label>The big screen&apos;s camera</Label>
+      <Segmented size="sm" label="The big screen's camera" value={set.camera} options={CAMERAS} onChange={(camera) => ask({ camera })} />
+      <Label>How it draws the model</Label>
+      <Segmented size="sm" label="How the big screen draws the model" value={set.style} options={STYLES} onChange={(style) => ask({ style })} />
+      <Label>Its canvas</Label>
+      <Segmented size="sm" label="The big screen's canvas" value={set.theme} options={THEMES} onChange={(theme) => ask({ theme })} />
+      <div className="mt-2 border-t border-rule pt-1">
+        <Toggle checked={set.large} label="Larger type, for the back row" testId="screen-large" onChange={(large) => ask({ large })} />
+        <Toggle checked={hide} label="Hide values from the class" testId="screen-hide" onChange={(v) => actions.setHideAnswers(v)} />
+      </div>
+    </>
+  );
+}
+
 /** The big screen, from the presenting device: where the link stands, and what the class sees. */
 export function ScreenSheet() {
   const p = useStore((s) => s.ui.presenting);
-  const hide = useStore((s) => s.ui.hideAnswers);
   if (p.status === "off")
     return (
       <div className="px-4 py-3" data-testid="screen-sheet">
@@ -148,11 +201,7 @@ export function ScreenSheet() {
         {head}
       </h2>
       <p className="mt-1 text-ink-2 [text-wrap:pretty]">{body}</p>
-      {!over && (
-        <div className="mt-2 border-t border-rule pt-1">
-          <Toggle checked={hide} label="Hide values from the class" testId="screen-hide" onChange={(v) => actions.setHideAnswers(v)} />
-        </div>
-      )}
+      {p.status === "live" && <ScreenControls />}
       <button type="button" className="btn mt-2 w-full" data-testid="screen-stop" onClick={leave}>
         {over ? "Dismiss" : "Stop presenting"}
       </button>
