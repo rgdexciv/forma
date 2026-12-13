@@ -853,6 +853,8 @@ test("a lesson glides from step to step, and a clean stage runs it from the keys
 });
 
 test("a phone presents its workspace and the big screen follows", async ({ context, page }) => {
+  // Three workspaces load in this one: the big screen and two phones.
+  test.setTimeout(300_000);
   await open(page);
   await loadAtlas(page, "counting cubes", "volume-counting-cubes");
   await page.evaluate(() => window.__forma.screen.start("tab"));
@@ -869,8 +871,13 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   await expect.poll(() => state<number>(phone, "s.scene.solid.height")).toBe(5);
   await page.bringToFront();
 
-  // Both hold a workspace, so the phone is asked which one to show.
+  // Scanning the code is not enough: the big screen asks before it shows anything from the phone.
   await phone.evaluate((l) => window.__forma.presentTo(l), link);
+  await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("waiting");
+  await expect(tid(page, "allow-name")).toHaveText("Another computer");
+  expect(await state<number>(page, "s.ui.remote.devices")).toBe(0);
+  await tid(page, "allow-yes").click();
+  // Both hold a workspace, so the phone is asked which one to show.
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("choose");
   expect(await state<string>(phone, "s.ui.presenting.offer.bench")).toBe("Solid");
   await expect(tid(phone, "present-choice")).toContainText("Solid bench");
@@ -913,28 +920,41 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   await expect.poll(() => state<number>(page, "s.scene.lesson.at")).toBe(1);
   expect(await state<string>(page, "s.scene.shapes.id")).toBe(await state<string>(phone, "s.scene.shapes.id"));
 
-  // The big screen ends it: the phone is told, and the screen keeps what was on show.
-  await page.evaluate(() => window.__forma.screen.stop());
+  // The big screen takes control back: the phone is told, and the screen keeps what was on show.
+  await page.keyboard.press("Escape");
+  expect(await state<boolean>(page, "s.ui.stage")).toBe(true);
+  await tid(page, "take-back").click();
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("closed");
   expect(await state<boolean>(page, "s.ui.stage")).toBe(false);
   expect(await state<string>(page, "s.scene.id")).toBe(id);
+  expect(await state<string>(page, "s.ui.remote.status")).toBe("waiting");
 
-  // A phone with nothing of its own takes the big screen's workspace without being asked.
-  await page.evaluate(() => window.__forma.screen.start("tab"));
-  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
-  const again = await state<string>(page, "s.ui.remote.link");
+  // A phone with nothing of its own takes the big screen's workspace without being asked which.
+  // It was taken off the list, so the big screen asks about it again.
   await phone.evaluate(() => window.__forma.actions.newWorkspace());
-  await phone.evaluate((l) => window.__forma.presentTo(l), again);
+  await phone.evaluate((l) => window.__forma.presentTo(l), link);
+  await tid(page, "allow-yes").click();
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("live");
   expect(await state<string>(phone, "s.scene.id")).toBe(id);
   expect(await state<number>(phone, "s.scene.lesson.steps.length")).toBe(2);
 
-  // Scanning the code is all a phone does: its link opens the workspace, presenting. The newest phone takes over.
+  // Scanning the code is all a phone does: its link opens the workspace, asking to present.
   const second = await context.newPage();
   await second.emulateMedia({ reducedMotion: "reduce" });
-  await open(second, again);
+  await open(second, link);
   await page.bringToFront();
-  await expect(tid(second, "presenting-chip")).toBeVisible();
+  // Refused: the phone presenting carries on.
+  await expect(tid(page, "allow")).toContainText("takes over");
+  await tid(page, "allow-no").click();
+  await expect(tid(second, "presenting-chip")).toHaveText("Ended");
+  expect(await state<string>(phone, "s.ui.presenting.status")).toBe("live");
+  // Asked again and allowed: the newest phone takes over.
+  await second.reload();
+  await second.waitForSelector('[data-testid="workspace"][data-ready="true"]', { timeout: 90_000 });
+  await second.waitForFunction(() => !!window.__forma);
+  await page.bringToFront();
+  await tid(page, "allow-yes").click();
+  await expect.poll(() => state<string>(second, "s.ui.presenting.status")).toMatch(/choose|live/);
   if (await tid(second, "present-choice").count()) await tid(second, "present-mine").click();
   await expect.poll(() => state<string>(second, "s.ui.presenting.status")).toBe("live");
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("closed");

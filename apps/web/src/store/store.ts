@@ -99,15 +99,17 @@ export interface RemoteStatus {
   status: "off" | "starting" | "waiting" | "connected" | "error";
   /** The address the QR code holds. */
   link: string | null;
-  /** Remotes connected and trusted. */
+  /** 1 while a phone is presenting on this screen. */
   devices: number;
   error: string | null;
+  /** A device that scanned the code and waits to be let in. */
+  asking: { name: string } | null;
 }
 
 /** Presenting from this device: its workspace is what a big screen shows. */
 export interface PresentStatus {
   /** "choose": both devices hold a workspace and this one is asked which to show. */
-  status: "off" | "connecting" | "choose" | "live" | "lost" | "closed" | "error";
+  status: "off" | "connecting" | "waiting" | "choose" | "live" | "lost" | "closed" | "error";
   carrier: "direct" | "relay" | "none";
   error: string | null;
   /** What the big screen holds, while this device is asked which workspace to show. */
@@ -241,7 +243,7 @@ const initialUI: UI = {
   stage: false,
   phoneTab: "model",
   sheet: true,
-  remote: { status: "off", link: null, devices: 0, error: null },
+  remote: { status: "off", link: null, devices: 0, error: null, asking: null },
   presenting: { status: "off", carrier: "none", error: null, offer: null },
   prefs: DEFAULT_PREFS,
   cut: { z: 0.5, tilt: 0, yaw: 0 },

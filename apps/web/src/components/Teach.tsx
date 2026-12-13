@@ -4,7 +4,7 @@
 // ladder of lesson steps, and the code a phone scans to present on this screen.
 
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, EyeOff, Play, Save, Smartphone, Trash2, X } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { renderSVG } from "uqr";
 import { fixed } from "@/lib/format";
 import { screen } from "@/store/present";
@@ -147,6 +147,40 @@ export function TeachDrawer() {
   );
 }
 
+/** Asked on the big screen when a device has scanned the code: may it present here? */
+export function AllowPhone() {
+  const asking = useStore((s) => s.ui.remote.asking);
+  const busy = useStore((s) => s.ui.remote.devices > 0);
+  const yes = useRef<HTMLButtonElement>(null);
+  useEffect(() => yes.current?.focus(), [asking]);
+  if (!asking) return null;
+  return (
+    <div className="absolute inset-0 z-[70] grid place-items-center bg-[color-mix(in_srgb,var(--paper)_60%,transparent)] p-4">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="allow-q" aria-describedby="allow-d" className="panel panel-solid enter w-full max-w-[26rem] p-5" data-testid="allow">
+        <h2 id="allow-q" className="text-[1.3em] font-semibold leading-tight tracking-[-0.015em]">
+          Let this device present here?
+        </h2>
+        <p className="mt-2 flex items-center gap-2 font-medium">
+          <Smartphone size={17} strokeWidth={1.75} />
+          <span data-testid="allow-name">{asking.name}</span>
+          <span className="font-normal text-ink-3">scanned the code</span>
+        </p>
+        <p id="allow-d" className="mt-1.5 text-ink-2 [text-wrap:pretty]">
+          {busy ? "It takes over from the phone presenting now." : "This screen then shows whatever that device shows, until you take control back."}
+        </p>
+        <div className="mt-4 flex gap-2">
+          <button type="button" className="btn flex-1" data-testid="allow-no" onClick={() => screen.answer(false)}>
+            Not now
+          </button>
+          <button ref={yes} type="button" className="btn btn-primary flex-1" data-testid="allow-yes" onClick={() => screen.answer(true)}>
+            Allow
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** On a clean stage: the question, and the values that answer it. */
 export function StageCaption() {
   const scene = useStore((s) => s.scene);
@@ -193,15 +227,22 @@ export function StageCaption() {
         )}
       </div>
       <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
-        {devices > 0 && (
-          <span className="panel flex items-center gap-1.5 px-3 py-1.5 text-ink-2" data-testid="stage-remote">
-            <Smartphone size={14} strokeWidth={1.75} />
-            A phone is presenting
-          </span>
+        {devices > 0 ? (
+          // While a phone presents, this screen follows it: the way out is to take control back.
+          <>
+            <span className="panel flex items-center gap-1.5 px-3 py-1.5 text-ink-2" data-testid="stage-remote">
+              <Smartphone size={14} strokeWidth={1.75} />
+              A phone is presenting
+            </span>
+            <button type="button" className="panel cursor-pointer px-3 py-1.5 font-medium transition-colors duration-150 hover:text-ink" data-testid="take-back" onClick={() => screen.takeBack()}>
+              Take back control
+            </button>
+          </>
+        ) : (
+          <IconButton tip="below end" label="Leave the stage" shortcut="Esc" data-testid="stage-close" onClick={() => actions.setUI({ stage: false })}>
+            <X size={18} strokeWidth={1.75} />
+          </IconButton>
         )}
-        <IconButton tip="below end" label="Leave the stage" shortcut="Esc" data-testid="stage-close" onClick={() => actions.setUI({ stage: false })}>
-          <X size={18} strokeWidth={1.75} />
-        </IconButton>
       </div>
     </>
   );

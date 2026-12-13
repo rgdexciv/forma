@@ -83,6 +83,10 @@ interface ScreenSession {
   cancelled: boolean;
   /** The phone presenting now. */
   presenter: Channel | null;
+  /** Answer the question on show: may the waiting device present? */
+  answer: (yes: boolean) => void;
+  /** End the presenting, keeping the code up. */
+  takeBack: () => void;
 }
 
 let screenSession: ScreenSession | null = null;
@@ -92,9 +96,9 @@ export const screen = {
   async start(via: Via = "net") {
     if (screenSession) return;
     // Claimed before the first await, so a stop that comes while starting is not lost.
-    const mine: ScreenSession = { stop: () => {}, cancelled: false, presenter: null };
+    const mine: ScreenSession = { stop: () => {}, cancelled: false, presenter: null, answer: () => {}, takeBack: () => {} };
     screenSession = mine;
-    remoteStatus({ status: "starting", link: null, devices: 0, error: null });
+    remoteStatus({ status: "starting", link: null, devices: 0, error: null, asking: null });
     const fail = () => {
       if (screenSession === mine) screenSession = null;
       if (!mine.cancelled) remoteStatus({ status: "error", error: "Presenting from a phone could not start in this browser." });
@@ -134,6 +138,42 @@ export const screen = {
       return { t: "ready", id: scene.id, has: !pristine(scene), title: scene.title, bench: BENCH[scene.mode], steps: scene.lesson.steps.length };
     };
 
+    // Scanning the code is not enough: whoever runs this screen says yes to each device, once.
+    /** Devices let in during this session; one of them comes straight back after a reconnection. */
+    const allowed = new Set<string>();
+    /** Devices waiting for an answer, the one being asked about first. */
+    let waiting: { ch: Channel; name: string }[] = [];
+    const ask = () => remoteStatus({ asking: waiting[0] ? { name: waiting[0].name } : null });
+    const accept = (ch: Channel) => {
+      allowed.add(ch.id);
+      ch.keep();
+      // One presenter at a time: the device just let in takes over.
+      const before = mine.presenter;
+      mine.presenter = ch;
+      if (before) before.close();
+      else enter();
+      ({ steps, at } = get().scene.lesson);
+      send(ch, ready());
+    };
+    mine.answer = (yes) => {
+      const first = waiting.shift();
+      if (!first) return;
+      if (yes) accept(first.ch);
+      else {
+        send(first.ch, { t: "refused" });
+        first.ch.close();
+      }
+      ask();
+    };
+    mine.takeBack = () => {
+      const ch = mine.presenter;
+      if (!ch) return;
+      // It must be let in again to come back.
+      allowed.delete(ch.id);
+      ch.close();
+      leave();
+    };
+
     try {
       const stop = await listen(pairing, {
         onReady: () => {
@@ -147,16 +187,15 @@ export const screen = {
           if (m.t === "hello") {
             // The first word from a phone must be the key from the QR code, or the line is dropped.
             if (!sameKey(m.key, pairing.key)) return ch.close();
-            if (mine.presenter !== ch) {
-              // One presenter at a time: the newest phone takes over.
-              const before = mine.presenter;
-              mine.presenter = ch;
-              if (before) before.close();
-              else enter();
-              ({ steps, at } = get().scene.lesson);
-            }
             // Said again after a reconnection: the phone answers with everything it has.
-            return send(ch, ready());
+            if (ch === mine.presenter) return send(ch, ready());
+            if (allowed.has(ch.id)) return accept(ch);
+            if (!waiting.some((w) => w.ch.id === ch.id)) {
+              if (waiting.length >= 4) return ch.close();
+              waiting.push({ ch, name: m.name });
+              ask();
+            }
+            return send(ch, { t: "wait" });
           }
           // Nothing is shown before the key, and only the presenter is shown.
           if (ch !== mine.presenter) return;
@@ -179,6 +218,10 @@ export const screen = {
         },
         onClose: (ch) => {
           if (ch === mine.presenter) leave();
+          if (waiting.some((w) => w.ch === ch)) {
+            waiting = waiting.filter((w) => w.ch !== ch);
+            ask();
+          }
         },
         onError: (error) => !mine.cancelled && remoteStatus({ status: mine.presenter ? "connected" : "error", error }),
       });
@@ -204,6 +247,16 @@ export const screen = {
     return !!screenSession?.presenter;
   },
 
+  /** Answer the question on show: may the device that scanned the code present here? */
+  answer(yes: boolean) {
+    screenSession?.answer(yes);
+  },
+
+  /** End the presenting and give this screen back to its own keyboard and mouse. The code stays up. */
+  takeBack() {
+    screenSession?.takeBack();
+  },
+
   stop() {
     const s = screenSession;
     screenSession = null;
@@ -211,7 +264,7 @@ export const screen = {
       s.cancelled = true;
       s.stop();
     }
-    remoteStatus({ status: "off", link: null, devices: 0, error: null });
+    remoteStatus({ status: "off", link: null, devices: 0, error: null, asking: null });
   },
 };
 
@@ -347,10 +400,16 @@ export const presenter = {
       onMessage: (raw) => {
         const m = readFromScreen(raw);
         if (!m || dead) return;
+        if (m.t === "wait") return live ? undefined : presentStatus({ status: "waiting", error: null });
+        if (m.t === "refused") {
+          teardown();
+          return presentStatus({ status: "closed", offer: null, error: "The big screen did not let this device in." });
+        }
         if (m.t === "ready") {
           // After a reconnection the big screen may have missed anything: send it all again.
           if (live) return syncAll();
           if (pulling || get().ui.presenting.status === "choose") return;
+          presentStatus({ status: "connecting" });
           // Nothing to choose: the big screen is empty, or already shows this very workspace (a reload).
           if (!m.has || m.id === get().scene.id) return begin();
           if (pristine(get().scene)) return choose("screen");
@@ -365,9 +424,9 @@ export const presenter = {
       },
       onLost: () => live && presentStatus({ status: "lost" }),
       onClose: () => {
-        // The big screen ended it: stop sending, and say so.
+        // The big screen ended it: stop sending, and say so (unless it already said why).
         teardown();
-        presentStatus({ status: "closed", offer: null });
+        if (get().ui.presenting.status !== "closed") presentStatus({ status: "closed", offer: null, error: null });
       },
       onError: (error) => presentStatus(live && get().ui.presenting.status === "live" ? { error } : { status: "error", error }),
       onCarrier: (c) => {

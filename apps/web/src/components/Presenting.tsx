@@ -18,6 +18,7 @@ export function leave() {
 const WORD: Record<PresentStatus["status"], string> = {
   off: "",
   connecting: "Connecting",
+  waiting: "Waiting",
   choose: "Connecting",
   live: "Live",
   lost: "Reconnecting",
@@ -32,8 +33,10 @@ export function about(p: PresentStatus): { head: string; body: string } {
       return { head: "The big screen shows this device", body: `Whatever you do here appears there: the model, the camera, each lesson step. ${link}` };
     case "lost":
       return { head: "Reconnecting to the big screen", body: "It went quiet. This keeps trying, and sends everything again when it answers." };
+    case "waiting":
+      return { head: "Waiting to be let in", body: "Press Allow on the big screen. It asks once for each device." };
     case "closed":
-      return { head: "Presenting has ended", body: "The big screen stopped it. Your workspace is still here." };
+      return { head: "Presenting has ended", body: p.error ?? "The big screen stopped it. Your workspace is still here." };
     case "error":
       return { head: "The big screen is not answering", body: p.error ?? "Check that its code is still on show, then scan it again." };
     default:

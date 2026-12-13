@@ -16,7 +16,7 @@ import { Chan, Group, loadCore } from "@/wasm/forma";
 import { Demonstration, Inspector, Status, Timeline, ToolDock, TopBar, ViewControls } from "./Chrome";
 import { AtlasDrawer } from "./Drawers";
 import { ShapeLibrary } from "./Library";
-import { StageCaption, TeachDrawer } from "./Teach";
+import { AllowPhone, StageCaption, TeachDrawer } from "./Teach";
 import { readPairing, type Pairing } from "@/lib/remote";
 import { presenter, screen } from "@/store/present";
 import { lesson } from "@/store/teach";
@@ -166,7 +166,8 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
       if (useStore.getState().ui.palette) return;
       // On a clean stage the keys run the lesson: arrows, and the page keys a presentation clicker sends.
       if (useStore.getState().ui.stage && !typing) {
-        if (e.key === "Escape") return actions.setUI({ stage: false });
+        // While a phone presents, the stage is not left by accident: Take back control ends it.
+        if (e.key === "Escape") return screen.busy ? undefined : actions.setUI({ stage: false });
         // While a phone presents, its workspace is the one that steps; this screen follows.
         if (["ArrowRight", "PageDown", " "].includes(e.key)) {
           e.preventDefault();
@@ -243,6 +244,7 @@ export default function Workspace({ pairing = null }: { pairing?: Pairing | null
       {ready && library && <ShapeLibrary />}
       {ready && palette && <Palette />}
       {ready && <PresentingChoice />}
+      {ready && <AllowPhone />}
       {/* The binding tether is drawn above every panel so it can reach a chip inside one. */}
       <svg className="pointer-events-none fixed inset-0 z-50 h-full w-full" aria-hidden="true">
         <path ref={tether} className="tether" />

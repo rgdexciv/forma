@@ -48,7 +48,7 @@ Shapes in four and more dimensions turn in their own space and are projected liv
 
 **Math Atlas**: 40 formulas across arithmetic, geometry, trigonometry, calculus, linear algebra, differential equations, probability and statistics, and engineering mechanics. Each lists its variables, units, assumptions and worked steps, and loads an interactive model.
 
-**Teach** (`T`): build a lesson as a ladder of steps on one workspace, each with an optional question and the option to hide values so the class predicts first. Next glides the model from one step to the next. A clean stage shows only the model, the question and its values, for the big screen; the arrow keys and a presentation clicker's page keys step through. To present from a phone or tablet, scan the code on the big screen: Forma opens on the phone with the model on it, and the big screen shows whatever the phone shows (the model, the camera, the bench, each lesson step). If both devices hold a workspace, the phone asks which one goes up.
+**Teach** (`T`): build a lesson as a ladder of steps on one workspace, each with an optional question and the option to hide values so the class predicts first. Next glides the model from one step to the next. A clean stage shows only the model, the question and its values, for the big screen; the arrow keys and a presentation clicker's page keys step through. To present from a phone or tablet, scan the code on the big screen: Forma opens on the phone with the model on it, and the big screen shows whatever the phone shows (the model, the camera, the bench, each lesson step). The big screen asks before it lets a device in, and if both devices hold a workspace the phone asks which one goes up. On a phone the workspace has a bar under the thumb: Model, Library, Lesson, Screen.
 
 ## How it is built
 
@@ -126,7 +126,7 @@ There is no server of Forma's own and nothing is stored. The phone runs the whol
 Nothing that arrives from outside.
 
 - **Scenes** from links, storage and other people are rebuilt field by field with type and range checks. A link is refused if it is larger than 512 KB after inflation, and inflation stops at that size.
-- **A presenting phone.** The code on the big screen holds a random address, a one-time 128-bit key and the screen's public signing key. The screen shows nothing from a device whose first message is not that key. What it then accepts is a scene (rebuilt by the same validator as a link), lesson steps, picture settings and a camera pose, each checked for type and clamped to a range. One phone presents at a time. A new code is made each time.
+- **A presenting phone.** The code on the big screen holds a random address, a one-time 128-bit key and the screen's public signing key. The screen shows nothing from a device whose first message is not that key. What it then accepts is a scene (rebuilt by the same validator as a link), lesson steps, picture settings and a camera pose, each checked for type and clamped to a range. Scanning the code is not enough: the big screen asks whoever runs it to allow each device, once. One phone presents at a time, and Take back control ends it from the big screen. A new code is made each time.
 
 ## Keyboard
 

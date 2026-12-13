@@ -34,8 +34,12 @@ export interface StagePairing extends Pairing {
 
 /** One open line to the other side. */
 export interface Channel {
+  /** The device at the other end: the same id for as long as it keeps its key. */
+  readonly id: string;
   /** `loose`: a message where only the newest counts (a camera pose), so it may overtake or be dropped. */
   send(msg: unknown, loose?: boolean): void;
+  /** On the stage: this device has been let in, so it keeps its place when the places run out. */
+  keep(): void;
   close(): void;
 }
 
@@ -146,6 +150,8 @@ async function listenNet(p: StagePairing, h: StageHandlers): Promise<() => void>
     tries: number;
     /** When to offer the next one; Infinity until the phone has spoken. */
     next: number;
+    /** Let in by whoever runs the stage: never pushed out to make room. */
+    kept: boolean;
   }
   const lines = new Map<string, Line>();
   let link: Link | null = null;
@@ -172,17 +178,29 @@ async function listenNet(p: StagePairing, h: StageHandlers): Promise<() => void>
       if (!line) {
         // Its first word with the token: the phone is really there, and gets a place if one is free.
         const id = e.i;
-        if (e.t === "bye" || lines.size >= MAX_REMOTES) return l.forget(id);
-        const ch: Channel = {
+        if (e.t === "bye") return l.forget(id);
+        if (lines.size >= MAX_REMOTES) {
+          // Full: the device that has waited longest without being let in gives way. One that was let in never does.
+          const waiting = [...lines].find(([, x]) => !x.kept);
+          if (!waiting) return l.forget(id);
+          l.send(waiting[0], "bye");
+          drop(waiting[0], true);
+        }
+        const mine: Line = { ch: null as unknown as Channel, seen: Date.now(), tries: 0, next: Infinity, kept: false };
+        mine.ch = {
+          id,
           send: (m, loose) => l.send(id, "m", m, loose),
+          keep: () => {
+            mine.kept = true;
+          },
           close: () => {
             l.send(id, "bye");
             drop(id, false);
           },
         };
-        line = { ch, seen: Date.now(), tries: 0, next: Infinity };
+        line = mine;
         lines.set(id, line);
-        h.onOpen(ch);
+        h.onOpen(line.ch);
       }
       line.seen = Date.now();
       // Its first word (the key) has been answered with the state: time to try a direct channel.
@@ -243,7 +261,9 @@ async function connectNet(p: Pairing, h: RemoteHandlers): Promise<() => void> {
   let told = false;
   let carrier: Carrier = "none";
   const ch: Channel = {
+    id: "stage",
     send: (m, loose) => stage && link.send(stage, "m", m, loose),
+    keep: () => {},
     close: () => stage && link.send(stage, "bye"),
   };
   const report = () => {
@@ -344,7 +364,7 @@ function listenTab(p: Pairing, h: StageHandlers): () => void {
     const m = e.data;
     if (!m || typeof m.from !== "string" || m.to !== undefined) return;
     if (m.kind === "hi" && !lines.has(m.from)) {
-      const ch: Channel = { send: (body) => bc.postMessage({ from: p.id, to: m.from, kind: "msg", body }), close: () => bc.postMessage({ from: p.id, to: m.from, kind: "bye" }) };
+      const ch: Channel = { id: m.from, send: (body) => bc.postMessage({ from: p.id, to: m.from, kind: "msg", body }), keep: () => {}, close: () => bc.postMessage({ from: p.id, to: m.from, kind: "bye" }) };
       lines.set(m.from, ch);
       bc.postMessage({ from: p.id, to: m.from, kind: "hi" });
       h.onOpen(ch);
@@ -364,7 +384,7 @@ function listenTab(p: Pairing, h: StageHandlers): () => void {
 function connectTab(p: Pairing, h: RemoteHandlers): () => void {
   const bc = new BroadcastChannel(`forma-remote-${p.id}`);
   const me = randomText(12, "abcdefghijklmnopqrstuvwxyz");
-  const ch: Channel = { send: (body) => bc.postMessage({ from: me, kind: "msg", body }), close: () => bc.postMessage({ from: me, kind: "bye" }) };
+  const ch: Channel = { id: "stage", send: (body) => bc.postMessage({ from: me, kind: "msg", body }), keep: () => {}, close: () => bc.postMessage({ from: me, kind: "bye" }) };
   // A stage that is not open never answers.
   const t = setTimeout(() => h.onError("The big screen is not listening. Start the remote on it again."), 4000);
   bc.onmessage = (e: MessageEvent<TabEnvelope>) => {

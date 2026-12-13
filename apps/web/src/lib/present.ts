@@ -44,6 +44,10 @@ export type FromPresenter =
 
 /** What the big screen tells the presenting phone. */
 export type FromScreen =
+  /** Whoever runs the big screen is being asked whether this device may present. */
+  | { t: "wait" }
+  /** The answer was no. */
+  | { t: "refused" }
   /** The screen is listening. `has`: it holds a workspace of its own worth choosing. */
   | { t: "ready"; id: string; has: boolean; title: string; bench: string; steps: number }
   /** The answer to a pull: the screen's whole workspace, lesson included. */
@@ -145,6 +149,9 @@ export function readFromScreen(raw: unknown): FromScreen | null {
     }
     case "ask":
       return m.go === "next" || m.go === "prev" ? { t: "ask", go: m.go } : null;
+    case "wait":
+    case "refused":
+      return { t: m.t };
     default:
       return null;
   }
