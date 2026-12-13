@@ -37,6 +37,8 @@ const GAP_WAIT = 1500;
 const MAX_PEERS = 16;
 /** A phone that said hello has this long to answer with the token (ms). */
 const PROVE_WITHIN = 10000;
+/** A hello this far ahead of a phone's numbering is the phone starting again (a reload), not a lost message. */
+const RESTART = 1000;
 
 export type Role = "stage" | "remote";
 
@@ -100,10 +102,17 @@ export class Link {
   private peers = new Map<string, Peer>();
   /** On a phone: the token from the stage's welcome, sent back with everything addressed to it. */
   session: string | null = null;
-  /** Next sequence number per recipient ("*" for broadcasts). */
+  /**
+   * Numbering starts from the clock, not from one, so a device that starts again (a reload,
+   * with the key it kept) is always ahead of everything it sent before, never mistaken for a repeat.
+   */
+  private base = Date.now() * 1000;
+  /** Last sequence number per recipient ("*" for broadcasts). */
   private seqs = new Map<string, number>();
-  private useq = 0;
+  private useq = this.base;
   private streams = new Map<string, Stream>();
+  /** Per sender that started again: the number below which its frames are from before the restart. */
+  private floors = new Map<string, number>();
   private lastU = new Map<string, number>();
   private msgId = 1;
   private parts = new Map<string, { got: (Uint8Array | undefined)[]; count: number; at: number }>();
@@ -167,7 +176,7 @@ export class Link {
     if (unordered) n = ++this.useq;
     else {
       const key = to ?? "*";
-      n = (this.seqs.get(key) ?? 0) + 1;
+      n = (this.seqs.get(key) ?? this.base) + 1;
       this.seqs.set(key, n);
     }
     const env: Omit<Envelope, "i"> = { n, t };
@@ -273,6 +282,15 @@ export class Link {
       const peer = this.peers.get(sender);
       if (!peer || env.s !== peer.token) return;
       peer.proved = true;
+    } else if (this.role === "stage") {
+      // A hello far ahead of where this phone's numbering stood: the phone started again. Take it up
+      // from here. (An old hello played back is behind, not ahead, and is dropped as a repeat.)
+      const said = this.streams.get(`${sender}*`);
+      if (said && env.n > said.next + RESTART) {
+        this.restart(sender);
+        // Nothing numbered before the restart counts any more, so frames kept from before it cannot be played back.
+        this.floors.set(sender, env.n - RESTART);
+      }
     }
     this.order({ ...env, i: sender });
   }
@@ -316,6 +334,7 @@ export class Link {
   }
 
   private order(env: Envelope) {
+    if (env.n < (this.floors.get(env.i) ?? 0)) return; // from before its sender started again
     if (env.u) {
       if (env.n <= (this.lastU.get(env.i) ?? 0)) return;
       this.lastU.set(env.i, env.n);
@@ -448,6 +467,12 @@ export class Link {
   /** Let go of everything kept for one end: its key, its place in the streams, its direct channel. */
   forget(peer: string) {
     this.peers.delete(peer);
+    this.floors.delete(peer);
+    this.restart(peer);
+  }
+
+  /** Forget where one end's numbering stood, and its direct channel: it begins again. */
+  private restart(peer: string) {
     this.lastU.delete(peer);
     for (const key of [`${peer}>`, `${peer}*`]) {
       const s = this.streams.get(key);

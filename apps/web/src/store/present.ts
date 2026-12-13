@@ -11,6 +11,7 @@
 // changed size is blended across the gap.
 
 import gsap from "gsap";
+import { keepAwake } from "@/lib/awake";
 import { clamp, reducedMotion } from "@/lib/format";
 import { pictureOf, readFromPresenter, readFromScreen, type FromPresenter, type FromScreen, type Picture } from "@/lib/present";
 import { connect, listen, newPairing, pairingLink, sameKey, type Carrier, type Channel, type Pairing, type StagePairing, type Via } from "@/lib/remote";
@@ -121,7 +122,10 @@ export const screen = {
     let theirStyle = get().ui.style;
     /** This screen's own settings from before a phone took over, put back when it leaves. */
     let before = { stage: false, theme: get().ui.theme, present: false, style: get().ui.style };
+    let awake: (() => void) | null = null;
     const enter = () => {
+      // A big screen that goes to sleep shows the class nothing.
+      awake ??= keepAwake();
       const { ui } = get();
       before = { stage: ui.stage, theme: ui.theme, present: ui.present, style: ui.style };
       wants = DEFAULT_SCREEN;
@@ -133,6 +137,8 @@ export const screen = {
       glide?.kill();
       glide = null;
       mine.presenter = null;
+      awake?.();
+      awake = null;
       // What the phone left on show is this screen's workspace now; the screen's own look comes back.
       actions.rebase();
       canvas()?.turn(0);
@@ -412,9 +418,14 @@ export const presenter = {
       sendPicture();
       sendCam(true);
     };
+    let awake: (() => void) | null = null;
     const begin = () => {
       live = true;
       pulling = false;
+      // A phone that dims in the middle of a lesson drops the link.
+      awake ??= keepAwake();
+      // The presenter sees the values the class is still guessing at.
+      document.documentElement.dataset.presenting = "true";
       presentStatus({ status: "live", error: null, offer: null });
       syncAll();
     };
@@ -434,6 +445,9 @@ export const presenter = {
       clearTimeout(sceneTimer);
       clearTimeout(lessonTimer);
       clearTimeout(pointTimer);
+      awake?.();
+      awake = null;
+      delete document.documentElement.dataset.presenting;
       actions.setUI({ hold: false, pointing: false, point: null });
     };
 

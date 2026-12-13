@@ -10,7 +10,7 @@
 // What is said over the line, and the checks on it, are in lib/present.
 
 import { Link } from "./link/link";
-import { importVerifier, newSigner, PUB } from "./link/seal";
+import { importVerifier, newSigner, PUB, type Signer } from "./link/seal";
 
 export type Via = "net" | "tab";
 
@@ -127,6 +127,49 @@ export async function connect(p: Pairing, h: RemoteHandlers): Promise<() => void
 // a phone it has not heard from for a while. Once a phone is in and has its state,
 // the stage offers it a direct channel, a few times; the relay carries everything
 // until one opens, so setting up WebRTC never delays the first contact.
+
+// A phone keeps its key for a pairing in this browser (IndexedDB holds a key without ever
+// revealing it). After a reload it comes back as the same device, so the big screen
+// knows it and does not ask about it again.
+
+const KEYS_DB = "forma-device";
+const KEEP_KEY_FOR = 12 * 3600 * 1000;
+
+interface KeptSigner extends Signer {
+  id: string;
+  at: number;
+}
+
+const done = <T>(r: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+
+async function deviceSigner(pairingId: string): Promise<Signer> {
+  try {
+    const open = indexedDB.open(KEYS_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("signers", { keyPath: "id" });
+    const db = await done(open);
+    try {
+      const now = Date.now();
+      const all = await done(db.transaction("signers").objectStore("signers").getAll() as IDBRequest<KeptSigner[]>);
+      const kept = all.find((k) => k.id === pairingId && now - k.at < KEEP_KEY_FOR);
+      if (kept) return { sign: kept.sign, pub: kept.pub };
+      const fresh = await newSigner();
+      const store = db.transaction("signers", "readwrite").objectStore("signers");
+      // Keys of pairings long over are cleared out as a new one is kept.
+      for (const k of all) if (now - k.at >= KEEP_KEY_FOR) store.delete(k.id);
+      await done(store.put({ id: pairingId, at: now, ...fresh } satisfies KeptSigner));
+      return fresh;
+    } finally {
+      db.close();
+    }
+  } catch {
+    // No storage (a private window): a key for this visit only.
+    return newSigner();
+  }
+}
 
 /** The secret both ends derive their keys from. It travels only in the QR code's #fragment. */
 const secretOf = (p: Pairing) => new TextEncoder().encode(`${p.id}:${p.key}`);
@@ -276,7 +319,7 @@ async function connectNet(p: Pairing, h: RemoteHandlers): Promise<() => void> {
     return () => {};
   }
   // This phone's own key: the stage holds it to the key in its first hello.
-  const me = await newSigner();
+  const me = await deviceSigner(p.id);
   const link: Link = await Link.open(secretOf(p), "remote", { sign: me.sign, pub: me.pub, verify }, {
     message: (e) => {
       if (closed || e.r !== link.id) return;

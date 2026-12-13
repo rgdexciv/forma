@@ -1065,8 +1065,8 @@ input[type="range"]:active::-webkit-slider-thumb {
   }
 }
 
-/* Answers hidden for a prediction: values blur until revealed. */
-:root[data-hide-answers="true"] [data-answer] {
+/* Answers hidden for a prediction: values blur until revealed. Not on the presenter's own device, which needs to read them. */
+:root[data-hide-answers="true"]:not([data-presenting="true"]) [data-answer] {
   filter: blur(7px);
   user-select: none;
   pointer-events: none;
