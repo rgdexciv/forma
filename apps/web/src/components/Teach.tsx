@@ -1,13 +1,14 @@
 "use client";
 
 // Teaching from the front of the room: the big screen as a clean stage, a
-// ladder of lesson steps, and a phone or tablet as the remote.
+// ladder of lesson steps, and the code a phone scans to present on this screen.
 
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, EyeOff, Play, Save, Smartphone, Trash2, X } from "lucide-react";
 import { useMemo } from "react";
 import { renderSVG } from "uqr";
 import { fixed } from "@/lib/format";
-import { lesson, remote } from "@/store/teach";
+import { screen } from "@/store/present";
+import { lesson } from "@/store/teach";
 import { actions, useStore } from "@/store/store";
 import { Drawer } from "./Drawers";
 import { factNumber } from "./panels/ShapesPanel";
@@ -55,8 +56,8 @@ function PhoneRemote() {
   if (r.status === "off")
     return (
       <>
-        <p className="mb-2 text-ink-2 [text-wrap:pretty]">Steer this screen from a phone or tablet on any network, Wi-Fi or mobile data: turn the model, change its size, step through the lesson. The link is end-to-end encrypted and nothing is stored anywhere.</p>
-        <button type="button" className="btn btn-primary w-full" data-testid="remote-start" onClick={() => void remote.start()}>
+        <p className="mb-2 text-ink-2 [text-wrap:pretty]">Scan a code with a phone or tablet and Forma opens there, with the model on it. This screen then shows whatever that device shows: the model, the camera, each lesson step. It works from any network, the link is end-to-end encrypted, and nothing is stored anywhere.</p>
+        <button type="button" className="btn btn-primary w-full" data-testid="remote-start" onClick={() => void screen.start()}>
           <Smartphone size={16} strokeWidth={1.75} />
           Show a code for the phone
         </button>
@@ -66,21 +67,20 @@ function PhoneRemote() {
     <div data-testid="remote-panel">
       {r.status !== "connected" && r.link && (
         <>
-          <div className="mx-auto w-[13rem] rounded-[14px] bg-white p-2" aria-label="QR code for the phone remote" role="img" dangerouslySetInnerHTML={{ __html: svg }} />
+          <div className="mx-auto w-[13rem] rounded-[14px] bg-white p-2" aria-label="QR code to present from a phone" role="img" dangerouslySetInnerHTML={{ __html: svg }} />
           <p className="mt-2 text-center text-ink-2">Scan with the phone&apos;s camera.</p>
         </>
       )}
       <p className="mt-2 font-medium" role="status" data-testid="remote-status">
         {r.status === "starting" && "Getting ready…"}
         {r.status === "waiting" && "Waiting for a phone."}
-        {r.status === "connected" && (r.devices > 1 ? `${r.devices} devices connected.` : "Phone connected. It steers this screen now.")}
-        {r.status === "error" && (r.error ?? "The remote stopped.")}
+        {r.status === "connected" && "A phone is presenting. This screen follows it."}
+        {r.status === "error" && (r.error ?? "Presenting stopped.")}
       </p>
-      {r.status === "connected" && r.link && <p className="text-ink-2">Another device can join by scanning the code again: stop and start to make a new one.</p>}
-      {r.link && <input readOnly aria-label="Remote link" data-testid="remote-link" className="field num mt-2" value={r.link} onFocus={(e) => e.target.select()} />}
-      <button type="button" className="btn mt-2 w-full" data-testid="remote-stop" onClick={() => remote.stop()}>
+      {r.link && <input readOnly aria-label="Link for the phone" data-testid="remote-link" className="field num mt-2" value={r.link} onFocus={(e) => e.target.select()} />}
+      <button type="button" className="btn mt-2 w-full" data-testid="remote-stop" onClick={() => screen.stop()}>
         <X size={15} strokeWidth={2} />
-        Stop the remote
+        {r.status === "connected" ? "Stop presenting" : "Take the code down"}
       </button>
     </div>
   );
@@ -128,7 +128,7 @@ export function TeachDrawer() {
           {steps === 0 && <p className="mt-1.5 text-ink-2 [text-wrap:pretty]">Build the lesson as a ladder: set up the model, add it as a step, change it, add again. In class, Next glides the model from one step to the next.</p>}
         </Section>
 
-        <Section title="Phone remote">
+        <Section title="Present from a phone">
           <PhoneRemote />
         </Section>
       </div>
@@ -185,7 +185,7 @@ export function StageCaption() {
         {devices > 0 && (
           <span className="panel flex items-center gap-1.5 px-3 py-1.5 text-ink-2" data-testid="stage-remote">
             <Smartphone size={14} strokeWidth={1.75} />
-            Remote connected
+            A phone is presenting
           </span>
         )}
         <IconButton tip="below end" label="Leave the stage" shortcut="Esc" data-testid="stage-close" onClick={() => actions.setUI({ stage: false })}>

@@ -131,7 +131,7 @@ export const screen = {
     };
     const ready = (): FromScreen => {
       const { scene } = get();
-      return { t: "ready", has: !pristine(scene), title: scene.title, bench: BENCH[scene.mode], steps: scene.lesson.steps.length };
+      return { t: "ready", id: scene.id, has: !pristine(scene), title: scene.title, bench: BENCH[scene.mode], steps: scene.lesson.steps.length };
     };
 
     try {
@@ -351,7 +351,8 @@ export const presenter = {
           // After a reconnection the big screen may have missed anything: send it all again.
           if (live) return syncAll();
           if (pulling || get().ui.presenting.status === "choose") return;
-          if (!m.has) return begin();
+          // Nothing to choose: the big screen is empty, or already shows this very workspace (a reload).
+          if (!m.has || m.id === get().scene.id) return begin();
           if (pristine(get().scene)) return choose("screen");
           return presentStatus({ status: "choose", offer: { title: m.title, bench: m.bench, steps: m.steps } });
         }

@@ -1,16 +1,14 @@
-// The phone remote. The big screen (the stage) and a phone or tablet (the
-// remote) talk over an end-to-end encrypted link (lib/link) that works from any
-// network: through two public relays, and straight from device to device when
-// the networks allow it. The QR code on the stage carries the stage's address
-// and a one-time key; the key never leaves the two devices, and the stage obeys
-// only a device that sends it first.
+// The line between the big screen (the stage) and a phone or tablet (the
+// remote). They talk over an end-to-end encrypted link (lib/link) that works from
+// any network: through two public relays, and straight from device to device when
+// the networks allow it. The QR code on the stage carries the stage's address, a
+// one-time key and the stage's public key; the key never leaves the two devices.
 //
 // The same messages can also travel between two tabs of one browser ("tab"),
 // which is how the end-to-end tests drive it without a network.
 //
-// Everything that arrives is checked here before anyone acts on it.
+// What is said over the line, and the checks on it, are in lib/present.
 
-import type { Viewpoint } from "@/store/bus";
 import { Link } from "./link/link";
 import { importVerifier, newSigner, PUB } from "./link/seal";
 
@@ -383,127 +381,5 @@ function connectTab(p: Pairing, h: RemoteHandlers): () => void {
     clearTimeout(t);
     ch.close();
     bc.close();
-  };
-}
-
-// --------------------------------------------------------------- messages
-
-/** What a remote may ask of the stage. Nothing else is obeyed. */
-export type Command =
-  | { t: "hello"; key: string }
-  | { t: "orbit"; dx: number; dy: number }
-  | { t: "release" }
-  | { t: "view"; v: Viewpoint }
-  | { t: "zoom"; f: number }
-  | { t: "frame" }
-  | { t: "dim"; id: string; v: number }
-  | { t: "param"; key: string; v: number }
-  | { t: "seal" }
-  | { t: "step"; to: number }
-  | { t: "hide"; on: boolean }
-  | { t: "stage"; on: boolean }
-  | { t: "play" };
-
-const VIEWS: Viewpoint[] = ["iso", "top", "front", "right", "back", "left", "bottom"];
-const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const word = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max && /^[A-Za-z0-9_]+$/.test(v);
-
-/** Check a message from a remote; null when it is not a command. Numbers are clamped to sane ranges. */
-export function readCommand(raw: unknown): Command | null {
-  if (!raw || typeof raw !== "object") return null;
-  const m = raw as Record<string, unknown>;
-  switch (m.t) {
-    case "hello":
-      return typeof m.key === "string" && KEY.test(m.key) ? { t: "hello", key: m.key } : null;
-    case "orbit":
-      return fin(m.dx) && fin(m.dy) ? { t: "orbit", dx: Math.max(-400, Math.min(400, m.dx)), dy: Math.max(-400, Math.min(400, m.dy)) } : null;
-    case "release":
-    case "frame":
-    case "seal":
-    case "play":
-      return { t: m.t };
-    case "view":
-      return VIEWS.includes(m.v as Viewpoint) ? { t: "view", v: m.v as Viewpoint } : null;
-    case "zoom":
-      return fin(m.f) ? { t: "zoom", f: Math.max(0.5, Math.min(2, m.f)) } : null;
-    case "dim":
-      return word(m.id, 24) && fin(m.v) ? { t: "dim", id: m.id, v: m.v } : null;
-    case "param":
-      return word(m.key, 24) && fin(m.v) ? { t: "param", key: m.key, v: m.v } : null;
-    case "step":
-      return Number.isInteger(m.to) ? { t: "step", to: m.to as number } : null;
-    case "hide":
-    case "stage":
-      return typeof m.on === "boolean" ? { t: m.t, on: m.on } : null;
-    default:
-      return null;
-  }
-}
-
-/** A dimension the remote can set, with the range its slider covers. */
-export interface Dim {
-  id: string;
-  name: string;
-  value: number;
-  unit: string;
-  min: number;
-  max: number;
-  step: number;
-}
-
-export interface RemoteParam {
-  key: string;
-  name: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  options: string[];
-  log: boolean;
-}
-
-/** What the stage tells its remotes, whenever it changes. */
-export interface StageState {
-  t: "state";
-  title: string;
-  bench: string;
-  dims: Dim[];
-  shape: { name: string; params: RemoteParam[]; play: boolean; playing: boolean } | null;
-  steps: string[];
-  at: number;
-  hidden: boolean;
-  stage: boolean;
-}
-
-const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
-
-/** Check a state message from the stage before the remote draws it. */
-export function readState(raw: unknown): StageState | null {
-  if (!raw || typeof raw !== "object") return null;
-  const m = raw as Record<string, unknown>;
-  if (m.t !== "state") return null;
-  const dims: Dim[] = (Array.isArray(m.dims) ? m.dims.slice(0, 16) : []).flatMap((d) => {
-    const r = (d ?? {}) as Record<string, unknown>;
-    return word(r.id, 24) && fin(r.value) && fin(r.min) && fin(r.max) && fin(r.step) && r.max > r.min
-      ? [{ id: r.id, name: str(r.name, 40), value: r.value, unit: str(r.unit, 8), min: r.min, max: r.max, step: r.step }]
-      : [];
-  });
-  const sh = m.shape && typeof m.shape === "object" ? (m.shape as Record<string, unknown>) : null;
-  const params: RemoteParam[] = (sh && Array.isArray(sh.params) ? sh.params.slice(0, 16) : []).flatMap((d) => {
-    const r = (d ?? {}) as Record<string, unknown>;
-    return word(r.key, 24) && fin(r.value) && fin(r.min) && fin(r.max) && fin(r.step)
-      ? [{ key: r.key, name: str(r.name, 60), min: r.min, max: r.max, step: r.step, value: r.value, options: Array.isArray(r.options) ? r.options.slice(0, 24).map((o) => str(o, 60)) : [], log: r.log === true }]
-      : [];
-  });
-  return {
-    t: "state",
-    title: str(m.title, 120),
-    bench: str(m.bench, 24),
-    dims,
-    shape: sh ? { name: str(sh.name, 120), params, play: sh.play === true, playing: sh.playing === true } : null,
-    steps: (Array.isArray(m.steps) ? m.steps.slice(0, 40) : []).map((s) => str(s, 300)),
-    at: Number.isInteger(m.at) ? (m.at as number) : -1,
-    hidden: m.hidden === true,
-    stage: m.stage === true,
   };
 }

@@ -48,7 +48,7 @@ Shapes in four and more dimensions turn in their own space and are projected liv
 
 **Math Atlas**: 40 formulas across arithmetic, geometry, trigonometry, calculus, linear algebra, differential equations, probability and statistics, and engineering mechanics. Each lists its variables, units, assumptions and worked steps, and loads an interactive model.
 
-**Teach** (`T`): build a lesson as a ladder of steps on one workspace, each with an optional question and the option to hide values so the class predicts first. Next glides the model from one step to the next. A clean stage shows only the model, the question and its values, for the big screen; the arrow keys and a presentation clicker's page keys step through. A phone or tablet becomes the remote: scan the code on the big screen and it turns the model (all the way round, including the bottom), changes its size, steps the lesson and reveals values. Presentation mode, hidden values and step-by-step working stay one switch away.
+**Teach** (`T`): build a lesson as a ladder of steps on one workspace, each with an optional question and the option to hide values so the class predicts first. Next glides the model from one step to the next. A clean stage shows only the model, the question and its values, for the big screen; the arrow keys and a presentation clicker's page keys step through. To present from a phone or tablet, scan the code on the big screen: Forma opens on the phone with the model on it, and the big screen shows whatever the phone shows (the model, the camera, the bench, each lesson step). If both devices hold a workspace, the phone asks which one goes up.
 
 ## How it is built
 
@@ -69,9 +69,10 @@ apps/web                 TypeScript. Next.js, Three.js, GSAP, Tailwind.
   src/shaders            GLSL: studio lighting, drafting grid, refracting glass, ground shadow,
                          constant-width lines (plain, ink reveal, stress), surface map, flow
   src/canvas             stage, camera rig, shadow, HTML overlay, one view per bench
-  src/store              scene graph, actions, IndexedDB, share links, lessons and the remote's stage side
+  src/lib                the link between two devices (relay, encryption, signing), exports, number formats
+  src/store              scene graph, actions, IndexedDB, share links, lessons, presenting
   src/components         tool palette and glyphs, inspector panels, typesetting, plots,
-                         command list, Atlas, shape library, Teach, the phone remote
+                         command list, Atlas, shape library, Teach, presenting
 ```
 
 The engine owns its vertex, index and scalar buffers. The browser reads them as typed-array views directly on WebAssembly memory, so a drag rewrites a buffer in place and the GPU upload is the only copy. Small structured answers (measures, solver results) cross as JSON.
@@ -109,16 +110,23 @@ The browser tests use Microsoft Edge by default (`PW_CHANNEL=chrome` to change).
 1. **Double-volume**: draw a rectangle, set 4 cm x 3 cm, extrude to 5 cm (V = 60), drag to 10 cm (V = 120, base area 12), lock `w` and `d`, enter V = 96, and the height solves to 8.00 cm.
 2. **Truss load**: build a triangle truss with a pin, a roller and a downward load, drag the apex down, and compression and the heatmap rise to peak red.
 
-## The phone remote
+## Presenting from a phone
 
-There is no server of Forma's own and nothing is stored. The phone and the big screen can be on different networks (school Wi-Fi and mobile data, say): every message goes through two public MQTT relays at once, so either can fail without dropping the link, and when the two networks allow it the link moves to a direct WebRTC channel. Both ends need the internet. Every message is end-to-end encrypted (AES-GCM) with a key derived from the QR code's one-time secret, which sits in the link's `#fragment` and so never reaches any server; the relays see only ciphertext, on a topic name that reveals nothing about the key. Messages are numbered, so the copies the second relay delivers are dropped and nothing is applied twice. A phone that sleeps or loses signal reconnects by itself and gets the whole state again.
+There is no server of Forma's own and nothing is stored. The phone runs the whole workspace and sends what changes; the big screen draws it. The two can be on different networks (school Wi-Fi and mobile data, say): every message goes through two public MQTT relays at once, so either can fail without dropping the link, and when the two networks allow it the link moves to a direct WebRTC channel. Both ends need the internet.
+
+- **Smooth between updates.** A dragged size arrives a few times a second, so the big screen eases the camera toward each pose and blends a shape across the gap instead of stepping.
+- **Any screen shape.** The camera travels as a direction and the width of world that fits across, so a portrait phone and a landscape screen each frame the model for themselves.
+- **Private.** Every message is end-to-end encrypted (AES-GCM) with a key derived from the code's one-time secret, which sits in the link's `#fragment` and so never reaches any server; the relays see only ciphertext, on a topic name that reveals nothing about the key.
+- **Signed.** The big screen and each phone sign what they send with a key of their own. The screen's public key is in the code; a phone's id is a hash of its key. Nobody can speak as another device.
+- **No replays.** Each time a phone joins it is given a fresh token that every later message must carry, and messages are numbered, so recordings and the second relay's copies are dropped.
+- **Recovers by itself.** A phone that sleeps or loses signal reconnects and sends the whole workspace again.
 
 ## What is trusted
 
 Nothing that arrives from outside.
 
 - **Scenes** from links, storage and other people are rebuilt field by field with type and range checks. A link is refused if it is larger than 512 KB after inflation, and inflation stops at that size.
-- **Remote commands.** The code on the big screen holds a random address, a one-time 128-bit key and the public half of a signing key made for that code. Only a device with the key can seal or open a message on the link, and the big screen signs everything it says with a private key that never leaves it, so a device that scanned the code can steer the screen but cannot pose as the screen to another phone. The screen still drops any remote whose first message is not that key, and after that obeys only a fixed list of commands (turn, zoom, view, a known dimension or shape setting, step, hide, stage, play), with every number clamped. A remote can never send a scene. A new code is made each time the remote starts.
+- **A presenting phone.** The code on the big screen holds a random address, a one-time 128-bit key and the screen's public signing key. The screen shows nothing from a device whose first message is not that key. What it then accepts is a scene (rebuilt by the same validator as a link), lesson steps, picture settings and a camera pose, each checked for type and clamped to a range. One phone presents at a time. A new code is made each time.
 
 ## Keyboard
 

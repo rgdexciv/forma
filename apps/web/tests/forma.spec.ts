@@ -852,52 +852,6 @@ test("a lesson glides from step to step, and a clean stage runs it from the keys
   expect(await state(page, "s.ui.stage")).toBe(false);
 });
 
-test("a phone remote steers the big screen, and only with the key from its code", async ({ context, page }) => {
-  await open(page);
-  await loadAtlas(page, "counting cubes", "volume-counting-cubes");
-  await page.evaluate(() => {
-    window.__forma.lesson.add();
-    window.__forma.actions.setMeasure("height", 7, { label: "Set height" });
-    window.__forma.lesson.add();
-    window.__forma.lesson.go(0);
-  });
-  // The tab transport carries the same messages as the network link, between two pages of one browser.
-  await page.evaluate(() => window.__forma.startRemote("tab"));
-  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
-  const link = await state<string>(page, "s.ui.remote.link");
-  expect(link).toMatch(/#remote=forma-[a-z0-9]{20}&key=[A-Za-z0-9_-]{22}&via=tab$/);
-
-  // A device with the wrong key is ignored.
-  const intruder = await context.newPage();
-  await intruder.goto(link.replace(/key=[^&]+/, "key=" + "A".repeat(22)));
-  await expect(tid(intruder, "remote")).toBeVisible();
-  await intruder.waitForTimeout(800);
-  expect(await state<number>(page, "s.ui.remote.devices")).toBe(0);
-  await expect(tid(intruder, "remote-title")).toHaveCount(0);
-
-  const phone = await context.newPage();
-  await phone.goto(link);
-  await expect(tid(phone, "remote-title")).toBeVisible();
-  await expect.poll(() => state<number>(page, "s.ui.remote.devices")).toBe(1);
-  await expect(tid(phone, "remote-step")).toContainText("Step 1 of 2");
-  // The big screen is the page on show, as in class: a background tab pauses its animations.
-  await page.bringToFront();
-
-  await tid(phone, "remote-view-bottom").click();
-  await expect.poll(() => page.evaluate(() => window.__forma.pose().polar)).toBeGreaterThan(Math.PI / 2);
-  await tid(phone, "remote-next").click();
-  await expect.poll(() => state<number>(page, "s.scene.lesson.at")).toBe(1);
-  await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(7);
-  await tid(phone, "remote-hide").click();
-  await expect.poll(() => state<boolean>(page, "s.ui.hideAnswers")).toBe(true);
-  await tid(phone, "remote-stage").click();
-  await expect(tid(page, "stage-caption")).toBeVisible();
-  await expect(tid(page, "stage-remote")).toBeVisible();
-
-  await page.evaluate(() => window.__forma.stopRemote());
-  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("off");
-});
-
 test("a phone presents its workspace and the big screen follows", async ({ context, page }) => {
   await open(page);
   await loadAtlas(page, "counting cubes", "volume-counting-cubes");
@@ -919,8 +873,10 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   await phone.evaluate((l) => window.__forma.presentTo(l), link);
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("choose");
   expect(await state<string>(phone, "s.ui.presenting.offer.bench")).toBe("Solid");
-  await phone.evaluate(() => window.__forma.presenter.choose("mine"));
+  await expect(tid(phone, "present-choice")).toContainText("Solid bench");
+  await tid(phone, "present-mine").click();
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("live");
+  await expect(tid(phone, "presenting-chip")).toHaveText("Live");
   const id = await state<string>(phone, "s.scene.id");
   await expect.poll(() => state<string>(page, "s.scene.id")).toBe(id);
   await expect.poll(() => state<number>(page, "s.scene.solid.height")).toBe(5);
@@ -972,6 +928,24 @@ test("a phone presents its workspace and the big screen follows", async ({ conte
   await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("live");
   expect(await state<string>(phone, "s.scene.id")).toBe(id);
   expect(await state<number>(phone, "s.scene.lesson.steps.length")).toBe(2);
+
+  // Scanning the code is all a phone does: its link opens the workspace, presenting. The newest phone takes over.
+  const second = await context.newPage();
+  await second.emulateMedia({ reducedMotion: "reduce" });
+  await open(second, again);
+  await page.bringToFront();
+  await expect(tid(second, "presenting-chip")).toBeVisible();
+  if (await tid(second, "present-choice").count()) await tid(second, "present-mine").click();
+  await expect.poll(() => state<string>(second, "s.ui.presenting.status")).toBe("live");
+  await expect.poll(() => state<string>(phone, "s.ui.presenting.status")).toBe("closed");
+  await expect.poll(async () => state<string>(page, "s.scene.id")).toBe(await state<string>(second, "s.scene.id"));
+  // Stopping on the phone gives the big screen back, and takes the pairing out of the phone's address.
+  await tid(second, "presenting-chip").click();
+  await tid(second, "presenting-stop").click();
+  await expect.poll(() => state<string>(second, "s.ui.presenting.status")).toBe("off");
+  expect(await second.evaluate(() => location.hash)).toBe("");
+  await expect.poll(() => state<string>(page, "s.ui.remote.status")).toBe("waiting");
+  expect(await state<boolean>(page, "s.ui.stage")).toBe(false);
 });
 
 // ------------------------------------------------------------ engineer's tools

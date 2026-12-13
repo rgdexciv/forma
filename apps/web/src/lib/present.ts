@@ -45,7 +45,7 @@ export type FromPresenter =
 /** What the big screen tells the presenting phone. */
 export type FromScreen =
   /** The screen is listening. `has`: it holds a workspace of its own worth choosing. */
-  | { t: "ready"; has: boolean; title: string; bench: string; steps: number }
+  | { t: "ready"; id: string; has: boolean; title: string; bench: string; steps: number }
   /** The answer to a pull: the screen's whole workspace, lesson included. */
   | { t: "scene"; scene: Scene }
   /** A key on the big screen's own keyboard (a presentation clicker): step the lesson. */
@@ -138,7 +138,7 @@ export function readFromScreen(raw: unknown): FromScreen | null {
   if (!m) return null;
   switch (m.t) {
     case "ready":
-      return { t: "ready", has: m.has === true, title: text(m.title, 120), bench: text(m.bench, 24), steps: clamp(m.steps, 0, 40, 0) };
+      return { t: "ready", id: text(m.id, 40), has: m.has === true, title: text(m.title, 120), bench: text(m.bench, 24), steps: clamp(m.steps, 0, 40, 0) };
     case "scene": {
       const scene = normalizeScene(m.scene);
       return scene ? { t: "scene", scene } : null;

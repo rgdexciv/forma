@@ -12,6 +12,7 @@ import * as I from "./icons";
 import { FieldPanel, MatrixPanel, SurfacePanel, TrussPanel } from "./panels/Benches";
 import { ShapesPanel } from "./panels/ShapesPanel";
 import { SolidPanel } from "./panels/SolidPanel";
+import { PresentingChip } from "./Presenting";
 import { GridMenu, NumbersMenu } from "./Settings";
 import { BENCHES, hintFor, layerBlocked, TOOLSET, type Item } from "./toolset";
 import { IconButton, Segmented, Slider, TextField, useDismiss } from "./ui";
@@ -145,6 +146,7 @@ export function TopBar() {
         <span className="ml-1 text-[1.2em] font-semibold tracking-[-0.015em]">Forma</span>
         <Divider />
         <WorkspaceMenu />
+        <PresentingChip />
       </div>
 
       <nav className="panel arrive pointer-events-auto hidden p-1.5 lg:block" aria-label="Benches" style={stagger(1)}>
@@ -183,7 +185,7 @@ export function TopBar() {
         <IconButton tip="below" label="Math Atlas" hint="40 formulas, each with a model." shortcut="A" pressed={atlas} data-testid="atlas-open" onClick={() => actions.setUI({ atlas: !atlas, teach: false, library: false })}>
           <BookOpen size={18} strokeWidth={1.75} />
         </IconButton>
-        <IconButton tip="below" label="Teach" hint="Clean stage, lesson steps and a phone remote." shortcut="T" pressed={teach} data-testid="teach-open" onClick={() => actions.setUI({ teach: !teach, atlas: false, library: false })}>
+        <IconButton tip="below" label="Teach" hint="Clean stage, lesson steps, and presenting from a phone." shortcut="T" pressed={teach} data-testid="teach-open" onClick={() => actions.setUI({ teach: !teach, atlas: false, library: false })}>
           <Presentation size={18} strokeWidth={1.75} />
         </IconButton>
         <ExportMenu />

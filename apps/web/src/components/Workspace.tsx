@@ -17,16 +17,18 @@ import { Demonstration, Inspector, Status, Timeline, ToolDock, TopBar, ViewContr
 import { AtlasDrawer } from "./Drawers";
 import { ShapeLibrary } from "./Library";
 import { StageCaption, TeachDrawer } from "./Teach";
-import { readPairing } from "@/lib/remote";
+import { readPairing, type Pairing } from "@/lib/remote";
 import { presenter, screen } from "@/store/present";
-import { lesson, remote } from "@/store/teach";
+import { lesson } from "@/store/teach";
 import { Mark } from "./icons";
 import { Palette } from "./Palette";
+import { PresentingChoice } from "./Presenting";
 import { layerReady, layersFor, toolsFor } from "./toolset";
 
 const VIEW_KEYS: Record<string, Viewpoint> = { "0": "iso", "1": "top", "2": "front", "3": "right", "4": "bottom" };
 
-export default function Workspace() {
+/** `pairing`: from a big screen's code. This workspace then presents to that screen. */
+export default function Workspace({ pairing = null }: { pairing?: Pairing | null }) {
   const host = useRef<HTMLDivElement>(null);
   const tether = useRef<SVGPathElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -96,14 +98,12 @@ export default function Workspace() {
           actions,
           shape: (id: string) => actions.loadShape(id),
           lesson,
-          startRemote: (via: "net" | "tab") => remote.start(via),
-          stopRemote: () => remote.stop(),
           screen,
           presenter,
           // Present this page's workspace on the screen whose code holds this link.
           presentTo: (link: string) => {
-            const pairing = readPairing(link);
-            return pairing ? presenter.start(pairing) : Promise.resolve();
+            const to = readPairing(link);
+            return to ? presenter.start(to) : Promise.resolve();
           },
           // Build one shape straight from the engine: for checking the whole library in a browser.
           buildShape: (id: string, params: Record<string, number> = {}) => {
@@ -132,11 +132,11 @@ export default function Workspace() {
           },
           solidBuffer: () => ({ ptr: core.engine.ptr(Group.Solid, Chan.Positions), len: core.engine.len(Group.Solid, Chan.Positions), heap: core.buffer.byteLength }),
         };
+        if (pairing) void presenter.start(pairing);
       })
       .catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
     return () => {
       dead = true;
-      remote.stop();
       screen.stop();
       presenter.stop();
       bus.removeEventListener("frame", frame);
@@ -145,7 +145,7 @@ export default function Workspace() {
       setCanvas(null);
       stage?.dispose();
     };
-  }, []);
+  }, [pairing]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -236,6 +236,7 @@ export default function Workspace() {
       {ready && teach && <TeachDrawer />}
       {ready && library && <ShapeLibrary />}
       {ready && palette && <Palette />}
+      {ready && <PresentingChoice />}
       {/* The binding tether is drawn above every panel so it can reach a chip inside one. */}
       <svg className="pointer-events-none fixed inset-0 z-50 h-full w-full" aria-hidden="true">
         <path ref={tether} className="tether" />
